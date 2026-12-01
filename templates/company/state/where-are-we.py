@@ -388,7 +388,7 @@ def _card_lines(state: dict) -> list[str]:
     else:
         next_line = nxt if nxt.endswith(".") else (f"{nxt}." if nxt else "Name who does the next step.")
     kill = _plain(bottleneck.get("killLine")) if bottleneck else ""
-    stop_line = "**Stop rule:** Write a dated stop rule." if bottleneck and not kill else ""
+    stop_line = "**Stop rule:** Write a dated stop rule." if bottleneck and kill in ("", "—") else ""
     seen: set[str] = set()
     headline = _gloss_people(f"**{label}**: {sells}. The goal is {goal}.", seen)
     lines = [
