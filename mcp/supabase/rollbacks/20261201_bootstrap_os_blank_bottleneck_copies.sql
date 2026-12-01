@@ -1,4 +1,4 @@
--- Restores kill line and next step captured by 20261201 before they were blanked.
+-- Restores kill line and next step captured by 20261201 only while that field is still blank.
 -- Not part of the forward stream. Idempotent: a second run writes the same priors.
 -- The backup rows stay, so a later forward run does not replace the original capture.
 -- search_path is pinned. No GRANT to anon. RLS on ideas is unchanged.
@@ -55,11 +55,11 @@ BEGIN
       WHERE idea_id = idea.id AND initiative_id = init_id;
       elem_changed := false;
       IF FOUND THEN
-        IF saved.blanked_kill AND coalesce(elem ->> 'killLine', '') IS DISTINCT FROM coalesce(saved.prior_kill_line, '') THEN
+        IF saved.blanked_kill AND coalesce(elem ->> 'killLine', '') = '' THEN
           elem := jsonb_set(elem, '{killLine}', to_jsonb(coalesce(saved.prior_kill_line, '')), true);
           elem_changed := true;
         END IF;
-        IF saved.blanked_next AND coalesce(elem ->> 'next', '') IS DISTINCT FROM coalesce(saved.prior_next, '') THEN
+        IF saved.blanked_next AND coalesce(elem ->> 'next', '') = '' THEN
           elem := jsonb_set(elem, '{next}', to_jsonb(coalesce(saved.prior_next, '')), true);
           elem_changed := true;
         END IF;

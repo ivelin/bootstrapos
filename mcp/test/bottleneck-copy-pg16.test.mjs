@@ -276,6 +276,28 @@ describe("PostgreSQL 16 bottleneck-copy re-seed", { concurrency: false }, () => 
     `).trim();
     assert.equal(priorStill, `${copied}|${copied}|1`);
 
+    psql(`
+      BEGIN;
+      SET LOCAL session_replication_role = replica;
+      UPDATE bootstrap_os.ideas AS ideas
+      SET scoreboard = jsonb_set(
+        jsonb_set(ideas.scoreboard, '{initiatives,0,killLine}', to_jsonb('stop if nobody pays by 2026-08-01'::text), true),
+        '{initiatives,0,next}', to_jsonb('ask the plant to try a week'::text), true
+      )
+      FROM bootstrap_os.companies AS companies
+      WHERE ideas.company_id = companies.id
+        AND companies.slug = 'fixture-copy'
+        AND ideas.slug = 'default';
+      COMMIT;
+    `);
+    const kept = psql(`
+      SELECT bootstrap_os.restore_bottleneck_copies(ARRAY['fixture-copy']::text[]);
+    `).trim();
+    assert.equal(kept, "0");
+    assert.equal(bet("fixture-copy").killLine, "stop if nobody pays by 2026-08-01");
+    assert.equal(bet("fixture-copy").next, "ask the plant to try a week");
+    assert.equal(bet("fixture-copy").premise, copied);
+
     const locked = psql(`
       SELECT c.relrowsecurity::text || '|' || c.relforcerowsecurity::text
         || '|' || has_table_privilege('anon', 'bootstrap_os.bottleneck_copy_reseed_backup', 'SELECT')::text

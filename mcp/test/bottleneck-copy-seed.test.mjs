@@ -201,4 +201,39 @@ describe("where-are-we.py bottleneck-only card", () => {
     assert.equal(cells[3], "—");
     assert.doesNotMatch(out, /20\d{2}-\d{2}-\d{2}/);
   });
+
+  it("treats a dash kill line as unwritten", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bos-card-"));
+    const base = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "templates/company/state/company-state.json"), "utf8"),
+    );
+    base.companyId = "alpha";
+    base.initiatives = [
+      {
+        id: "bet",
+        kind: "customer_check",
+        premise: BOTTLENECK,
+        measure: "pay or use",
+        killLine: "—",
+        status: "active",
+        last: "",
+        next: "call two plants",
+        outcome: "none",
+        impact: "none",
+        evidence: "stated",
+      },
+    ];
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "templates/company/state/company-state.schema.json"),
+      path.join(dir, "company-state.schema.json"),
+    );
+    fs.writeFileSync(path.join(dir, "company-state.json"), JSON.stringify(base));
+    const out = execFileSync(
+      "python3",
+      [path.join(REPO_ROOT, "templates/company/state/where-are-we.py"), path.join(dir, "company-state.json")],
+      { encoding: "utf8" },
+    );
+    assert.match(out, /\*\*Stop rule:\*\* Write a dated stop rule\./);
+    assert.match(out, /\*\*Next:\*\* call two plants\./);
+  });
 });
