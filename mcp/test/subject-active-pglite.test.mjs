@@ -1,0 +1,515 @@
+/**
+ * Inactive subjects are denied. PGlite (PostgreSQL wasm). Never prod.
+ * Fictional fixtures only. A deleted user must not mint access tokens
+ * or oauth subject rows. The catalog loop fails on a new uncovered object.
+ */
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+import { handleHostedReadFetch } from "../dist/hosted-handler.js";
+import { setIdentityStoreForTests } from "../dist/identity.js";
+import { setInviteStoreForTests } from "../dist/invite.js";
+import { setJourneyStoreForTests } from "../dist/journey.js";
+import { syntheticAccessToken } from "../dist/journey-auth.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsDir = path.join(__dirname, "..", "supabase", "migrations");
+const rollbackPath = path.join(__dirname, "..", "supabase", "rollbacks", "20261202_bootstrap_mcp_subject_active.sql");
+const classifyPath = path.join(__dirname, "..", "scripts", "classify-authenticated-grants.sql");
+const DELETED = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const LIVE = "11111111-1111-4111-8111-111111111111";
+const BANNED = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const TOKEN = "bos_deleted_subject_token";
+
+const PRELUDE = `
+DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id uuid PRIMARY KEY,
+  email text,
+  email_confirmed_at timestamptz,
+  deleted_at timestamptz,
+  banned_until timestamptz
+);
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb)
+$$;
+CREATE OR REPLACE FUNCTION extensions.gen_random_bytes(len integer) RETURNS bytea LANGUAGE sql AS $$
+  SELECT decode(repeat('ab', GREATEST(len, 1)), 'hex')
+$$;
+CREATE OR REPLACE FUNCTION extensions.digest(data bytea, algo text) RETURNS bytea LANGUAGE sql AS $$
+  SELECT decode(md5(data), 'hex')
+$$;
+GRANT USAGE ON SCHEMA auth, extensions, public TO authenticated, anon;
+GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated, anon;
+GRANT EXECUTE ON FUNCTION auth.jwt() TO authenticated, anon;
+`;
+
+let db;
+
+function migrationSql(name) {
+  return fs
+    .readFileSync(path.join(migrationsDir, name), "utf8")
+    .replace(/CREATE EXTENSION IF NOT EXISTS pgcrypto;/gi, "-- pgcrypto stubbed");
+}
+
+async function applyMigrations(target) {
+  await target.exec(PRELUDE);
+  const files = fs.readdirSync(migrationsDir).filter((name) => name.endsWith(".sql")).sort();
+  for (const name of files) await target.exec(migrationSql(name));
+}
+
+async function setJwt(target, sub, email) {
+  const claims = JSON.stringify({ sub, email, role: "authenticated" });
+  await target.query("SELECT set_config('request.jwt.claims', $1, false)", [claims]);
+  await target.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [sub]);
+  await target.query("SELECT set_config('request.jwt.claim.email', $1, false)", [email]);
+  await target.query("SELECT set_config('request.jwt.claim.role', 'authenticated', false)");
+}
+
+function isDenied(value) {
+  if (value == null || value === false) return true;
+  if (typeof value === "number") return value === 0;
+  if (typeof value === "string") return value.length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") {
+    if (value.ok === true || value.authenticated === true) return false;
+    if (value.ok === false || value.authenticated === false) return true;
+    return Object.keys(value).length === 0;
+  }
+  return false;
+}
+
+describe("subject active guard (PGlite, never prod)", { concurrency: false }, () => {
+  before(async () => {
+    db = new PGlite();
+    await applyMigrations(db);
+    await db.exec(`
+      INSERT INTO public.bootstrap_mcp_mentees (email, auth_user_id) VALUES
+        ('deleted-subject@example.test', '${DELETED}'),
+        ('live-subject@example.test', '${LIVE}'),
+        ('banned-subject@example.test', '${BANNED}');
+      INSERT INTO public.bootstrap_company_labels (mentee_id, label)
+      SELECT id, 'alpha' FROM public.bootstrap_mcp_mentees WHERE email = 'deleted-subject@example.test';
+      INSERT INTO public.bootstrap_company_labels (mentee_id, label)
+      SELECT id, 'bravo' FROM public.bootstrap_mcp_mentees WHERE email = 'live-subject@example.test';
+      INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+        ('${LIVE}', 'live-subject@example.test', now());
+      INSERT INTO auth.users (id, email, email_confirmed_at, banned_until) VALUES
+        ('${BANNED}', 'banned-subject@example.test', now(), now() + interval '1 day');
+      INSERT INTO bootstrap_os.companies (slug, label) VALUES ('alpha-subject', 'alpha-subject'), ('bravo-subject', 'bravo-subject');
+      INSERT INTO bootstrap_os.company_acl (company_id, principal, principal_kind, role)
+      SELECT id, 'deleted-subject@example.test', 'email', 'founder' FROM bootstrap_os.companies WHERE slug = 'alpha-subject';
+      INSERT INTO bootstrap_os.company_acl (company_id, principal, principal_kind, role)
+      SELECT id, '${DELETED}', 'sub', 'founder' FROM bootstrap_os.companies WHERE slug = 'alpha-subject';
+      INSERT INTO bootstrap_os.company_acl (company_id, principal, principal_kind, role)
+      SELECT id, 'live-subject@example.test', 'email', 'founder' FROM bootstrap_os.companies WHERE slug = 'bravo-subject';
+      INSERT INTO bootstrap_os.ideas (company_id, slug, name, journey_phase, loop_stage, current_gate, scoreboard)
+      SELECT id, 'default', 'alpha-subject', 1, 1, 'hold', '{"schema_version":1}'::jsonb
+      FROM bootstrap_os.companies WHERE slug = 'alpha-subject';
+    `);
+  });
+
+  after(async () => {
+    await db?.close();
+    setIdentityStoreForTests(undefined);
+    setInviteStoreForTests(undefined);
+    setJourneyStoreForTests(undefined);
+  });
+
+  it("deleted user gets subject_inactive and writes zero access-token and oauth-subject rows", async () => {
+    await db.exec("RESET ROLE");
+    await setJwt(db, DELETED, "deleted-subject@example.test");
+    const labels = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(labels.authenticated, false);
+    assert.equal(labels.reason, "subject_inactive");
+    const pending = (
+      await db.query("SELECT public.bootstrap_mcp_accept_pending_invites($1) AS body", [TOKEN])
+    ).rows[0].body;
+    assert.equal(pending.ok, false);
+    assert.equal(pending.reason, "subject_inactive");
+    const counts = (
+      await db.query(`
+        SELECT
+          (SELECT count(*)::int FROM public.bootstrap_mcp_access_tokens) AS tokens,
+          (SELECT count(*)::int FROM public.bootstrap_mcp_oauth_subjects) AS subjects
+      `)
+    ).rows[0];
+    assert.equal(counts.tokens, 0);
+    assert.equal(counts.subjects, 0);
+  });
+
+  it("banned subject is denied and an expired ban is allowed again", async () => {
+    await db.exec("RESET ROLE");
+    await setJwt(db, BANNED, "banned-subject@example.test");
+    const banned = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(banned.reason, "subject_inactive");
+    const bannedPending = (
+      await db.query("SELECT public.bootstrap_mcp_accept_pending_invites($1) AS body", [TOKEN + "_ban"])
+    ).rows[0].body;
+    assert.equal(bannedPending.reason, "subject_inactive");
+    assert.equal(
+      (await db.query("SELECT count(*)::int AS n FROM public.bootstrap_mcp_oauth_subjects")).rows[0].n,
+      0,
+    );
+
+    await db.query("UPDATE auth.users SET banned_until = now() - interval '1 day' WHERE id = $1", [BANNED]);
+    const open = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(open.authenticated, true, JSON.stringify(open));
+    assert.equal(open.email, "banned-subject@example.test");
+    await db.query("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1", [BANNED]);
+  });
+
+  it("a deleted_at row stays inactive and an unconfirmed row still cannot accept", async () => {
+    await db.exec("RESET ROLE");
+    await db.query(
+      "UPDATE auth.users SET deleted_at = now(), banned_until = NULL WHERE id = $1",
+      [BANNED],
+    );
+    await setJwt(db, BANNED, "banned-subject@example.test");
+    const gone = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(gone.reason, "subject_inactive");
+    await db.query("UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day' WHERE id = $1", [
+      BANNED,
+    ]);
+
+    await db.query("UPDATE auth.users SET email_confirmed_at = NULL WHERE id = $1", [LIVE]);
+    await setJwt(db, LIVE, "live-subject@example.test");
+    const unconfirmed = (
+      await db.query("SELECT public.bootstrap_mcp_accept_pending_invites(NULL) AS body")
+    ).rows[0].body;
+    assert.equal(unconfirmed.ok, false);
+    assert.equal(unconfirmed.reason, "email_required");
+    assert.equal(
+      (await db.query("SELECT count(*)::int AS n FROM public.bootstrap_mcp_oauth_subjects")).rows[0].n,
+      0,
+    );
+    await db.query("UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", [LIVE]);
+  });
+
+  it("catalog loop: inactive subject is denied on every authenticated bootstrap function, policy, and table", async () => {
+    await db.exec("RESET ROLE");
+    const classified = (await db.query(fs.readFileSync(classifyPath, "utf8"))).rows;
+    const bootstrap = classified.filter((row) => row.classification !== "other");
+    const uncovered = bootstrap.filter((row) => row.classification === "bootstrap_os-uncovered");
+    assert.deepEqual(
+      uncovered,
+      [],
+      `uncovered authenticated objects: ${uncovered.map((row) => `${row.kind} ${row.schema_name}.${row.object_name}`).join(", ")}`,
+    );
+    assert.ok(bootstrap.some((row) => row.kind === "function"));
+    assert.ok(bootstrap.some((row) => row.kind === "table"));
+    assert.ok(bootstrap.some((row) => row.kind === "policy"));
+
+    await setJwt(db, DELETED, "deleted-subject@example.test");
+    const tables = classified.filter(
+      (row) => row.kind === "table" && row.classification === "bootstrap_os-covered",
+    );
+    for (const table of tables) {
+      await db.exec("BEGIN");
+      try {
+        await db.exec("SET LOCAL ROLE authenticated");
+        const seen = (
+          await db.query(`SELECT count(*)::int AS n FROM ${table.schema_name}.${table.object_name}`)
+        ).rows[0].n;
+        assert.equal(seen, 0, `${table.schema_name}.${table.object_name} leaked ${seen} rows`);
+      } finally {
+        await db.exec("ROLLBACK");
+      }
+    }
+
+    const functions = (
+      await db.query(`
+        SELECT n.nspname, p.proname, p.pronargs, p.proretset, t.typname AS ret
+        FROM pg_proc AS p
+        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+        JOIN pg_type AS t ON t.oid = p.prorettype
+        WHERE p.prokind = 'f'
+          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND (
+            n.nspname = 'bootstrap_os'
+            OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\\_%' OR p.proname = 'create_company_self_serve'))
+          )
+        ORDER BY 1, 2
+      `)
+    ).rows;
+    assert.ok(functions.length >= 40, `expected the bootstrap catalog, saw ${functions.length}`);
+    console.log(
+      `catalog functions=${functions.length} tables=${tables.length} policies=${classified.filter((row) => row.kind === "policy" && row.classification === "bootstrap_os-covered").length}`,
+    );
+    const leaks = [];
+    for (const fn of functions) {
+      const args = Array.from({ length: fn.pronargs }, () => "NULL").join(", ");
+      const qual = `${fn.nspname}.${fn.proname}`;
+      const sql = fn.proretset ? `SELECT * FROM ${qual}(${args})` : `SELECT ${qual}(${args}) AS result`;
+      await db.exec("BEGIN");
+      try {
+        await db.exec("SAVEPOINT sp");
+        await db.exec("SET LOCAL ROLE authenticated");
+        const res = await db.query(sql);
+        const values = res.rows.map((row) => ("result" in row ? row.result : row));
+        const leaked = values.filter((value) => !isDenied(value));
+        const writes = (
+          await db.query(`
+            SELECT
+              (SELECT count(*)::int FROM public.bootstrap_mcp_access_tokens) AS tokens,
+              (SELECT count(*)::int FROM public.bootstrap_mcp_oauth_subjects) AS subjects
+          `)
+        ).rows[0];
+        if (leaked.length > 0 || writes.tokens > 0 || writes.subjects > 0) {
+          leaks.push(`${qual} => ${JSON.stringify(values).slice(0, 180)} tokens=${writes.tokens}`);
+        }
+      } catch {
+        // Any error is a deny. A successful payload is the only leak signal.
+      } finally {
+        await db.exec("ROLLBACK");
+      }
+    }
+    assert.deepEqual(leaks, []);
+  });
+
+  it("authenticated cannot probe subject_active, and anon still reads sops with no sub", async () => {
+    await db.exec("RESET ROLE");
+    const priv = (
+      await db.query(`
+        SELECT
+          has_function_privilege('authenticated', 'bootstrap_os.subject_active(uuid)', 'EXECUTE') AS auth_probe,
+          has_function_privilege('anon', 'bootstrap_os.subject_active(uuid)', 'EXECUTE') AS anon_probe,
+          has_function_privilege('authenticated', 'bootstrap_os.current_subject_active()', 'EXECUTE') AS auth_self,
+          has_function_privilege('anon', 'bootstrap_os.current_subject_active()', 'EXECUTE') AS anon_self
+      `)
+    ).rows[0];
+    assert.equal(priv.auth_probe, false);
+    assert.equal(priv.anon_probe, false);
+    assert.equal(priv.auth_self, true);
+    assert.equal(priv.anon_self, false);
+
+    await db.query("SELECT set_config('request.jwt.claims', '', false)");
+    await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
+    await db.exec("SET ROLE anon");
+    const sops = (await db.query("SELECT public.bootstrap_os_list_sops() AS body")).rows[0].body;
+    assert.ok(sops && typeof sops === "object");
+    await db.exec("RESET ROLE");
+  });
+
+  it("guarded actor_email stays under 2 ms or within 20% of the unguarded read", async () => {
+    await db.exec("RESET ROLE");
+    await setJwt(db, LIVE, "live-subject@example.test");
+    const rounds = 400;
+    const bareStart = performance.now();
+    await db.query(
+      `SELECT count(NULLIF(lower(auth.jwt() ->> 'email'), '')) FROM generate_series(1, ${rounds})`,
+    );
+    const bareMs = (performance.now() - bareStart) / rounds;
+    const guardedStart = performance.now();
+    await db.query(`SELECT count(bootstrap_os.actor_email()) FROM generate_series(1, ${rounds})`);
+    const guardedMs = (performance.now() - guardedStart) / rounds;
+    const added = bareMs === 0 ? 0 : (guardedMs - bareMs) / bareMs;
+    const line = `perf actor_email bare=${bareMs.toFixed(4)}ms guarded=${guardedMs.toFixed(4)}ms added=${(added * 100).toFixed(1)}% rounds=${rounds}`;
+    console.log(line);
+    fs.mkdirSync("/opt/cursor/artifacts", { recursive: true });
+    fs.writeFileSync("/opt/cursor/artifacts/subject-active-perf.log", line + "\n");
+    assert.ok(guardedMs < 2 || added < 0.2, line);
+  });
+
+  it("rollback restores the 20261115 definitions and drops the new functions", async () => {
+    const scratch = new PGlite();
+    try {
+      await applyMigrations(scratch);
+      await scratch.exec(fs.readFileSync(rollbackPath, "utf8"));
+      const gone = (
+        await scratch.query(`
+          SELECT to_regprocedure('bootstrap_os.subject_active(uuid)') AS subject,
+                 to_regprocedure('bootstrap_os.current_subject_active()') AS current
+        `)
+      ).rows[0];
+      assert.equal(gone.subject, null);
+      assert.equal(gone.current, null);
+      const labels = (
+        await scratch.query("SELECT pg_get_functiondef('public.bootstrap_mcp_my_labels()'::regprocedure) AS def")
+      ).rows[0].def;
+      assert.equal(labels.includes("subject_inactive"), false);
+      assert.match(labels, /actor_email\(\)/);
+      const pending = (
+        await scratch.query(
+          "SELECT pg_get_functiondef('public.bootstrap_mcp_accept_pending_invites(text)'::regprocedure) AS def",
+        )
+      ).rows[0].def;
+      assert.equal(pending.includes("subject_inactive"), false);
+      assert.equal(
+        (await scratch.query("SELECT count(*)::int AS n FROM pg_proc WHERE prosrc LIKE '%subject_active_guard%'")).rows[0]
+          .n,
+        0,
+      );
+    } finally {
+      await scratch.close();
+    }
+  });
+});
+
+describe("fail-open catch returns 401", () => {
+  after(() => {
+    setIdentityStoreForTests(undefined);
+    setInviteStoreForTests(undefined);
+    setJourneyStoreForTests(undefined);
+  });
+
+  it("a thrown acceptPending lookup is 401 identity_lookup_failed", async () => {
+    setIdentityStoreForTests({
+      kind: "memory",
+      async whoami() {
+        return {
+          authenticated: true,
+          email: "founder@example.test",
+          labels: ["alpha"],
+          identityStore: "memory",
+        };
+      },
+    });
+    setInviteStoreForTests({
+      kind: "memory",
+      async acceptPending() {
+        throw new Error("identity lookup threw");
+      },
+      async inviteMember() {
+        throw new Error("unused");
+      },
+      async acceptInvite() {
+        throw new Error("unused");
+      },
+      async verifyInvite() {
+        return { ok: false };
+      },
+    });
+    const token = "bos_fail_open_catch_token";
+    const res = await handleHostedReadFetch(
+      new Request("https://preview.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bootstrap_whoami", arguments: {} },
+        }),
+      }),
+    );
+    const body = JSON.parse(await res.text());
+    assert.equal(res.status, 401);
+    assert.equal(body.error, "invalid_token");
+    assert.equal(body.reason, "identity_lookup_failed");
+  });
+
+  it("acceptPending subject_inactive is 401 and does not stay signed in", async () => {
+    setIdentityStoreForTests({
+      kind: "memory",
+      async whoami() {
+        return {
+          authenticated: true,
+          email: "deleted-subject@example.test",
+          labels: ["alpha"],
+          identityStore: "memory",
+        };
+      },
+    });
+    setInviteStoreForTests({
+      kind: "memory",
+      async acceptPending() {
+        return { ok: false, reason: "subject_inactive" };
+      },
+      async inviteMember() {
+        throw new Error("unused");
+      },
+      async acceptInvite() {
+        throw new Error("unused");
+      },
+      async verifyInvite() {
+        return { ok: false };
+      },
+    });
+    const res = await handleHostedReadFetch(
+      new Request("https://preview.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer bos_subject_inactive_pending",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "bootstrap_whoami", arguments: {} },
+        }),
+      }),
+    );
+    const body = JSON.parse(await res.text());
+    assert.equal(res.status, 401);
+    assert.equal(body.reason, "subject_inactive");
+  });
+
+  it("subject_inactive from labels is 401 before a journey tool runs", async () => {
+    const calls = [];
+    setJourneyStoreForTests({
+      kind: "memory",
+      actorOnAllowlist() {
+        return true;
+      },
+      async getJourney() {
+        calls.push("getJourney");
+        return { ok: true };
+      },
+    });
+    setIdentityStoreForTests({
+      kind: "supabase",
+      async whoami() {
+        return {
+          authenticated: false,
+          email: "deleted@example.test",
+          labels: [],
+          reason: "subject_inactive",
+          identityStore: "supabase",
+        };
+      },
+    });
+    setInviteStoreForTests(null);
+    const token = syntheticAccessToken({
+      email: "deleted@example.test",
+      sub: DELETED,
+      extra: { exp: Math.floor(Date.now() / 1000) + 3600 },
+    });
+    const res = await handleHostedReadFetch(
+      new Request("https://preview.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "get_journey", arguments: { company: "alpha" } },
+        }),
+      }),
+    );
+    const body = JSON.parse(await res.text());
+    assert.equal(res.status, 401);
+    assert.equal(body.reason, "subject_inactive");
+    assert.deepEqual(calls, []);
+  });
+});

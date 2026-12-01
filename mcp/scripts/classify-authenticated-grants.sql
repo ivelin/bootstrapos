@@ -22,7 +22,7 @@ funcs AS (
       WHEN n.nspname = 'bootstrap_os'
         OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\_%' OR p.proname = 'create_company_self_serve'))
       THEN CASE
-        WHEN pg_get_functiondef(p.oid) ~* (SELECT pat FROM guard) OR p.prosrc ~* (SELECT pat FROM guard)
+        WHEN p.prosrc ~* (SELECT pat FROM guard)
         THEN 'bootstrap_os-covered'
         ELSE 'bootstrap_os-uncovered'
       END
