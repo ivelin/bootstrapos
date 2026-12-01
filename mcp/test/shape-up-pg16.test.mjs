@@ -145,6 +145,17 @@ describe("PostgreSQL 16 shape-up put", { concurrency: false }, () => {
       GRANT USAGE ON SCHEMA auth TO authenticated;
       GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
       GRANT EXECUTE ON FUNCTION auth.jwt() TO authenticated;
+      CREATE TABLE auth.users (
+        id uuid PRIMARY KEY,
+        email text,
+        email_confirmed_at timestamptz,
+        deleted_at timestamptz,
+        banned_until timestamptz
+      );
+      INSERT INTO auth.users (id, email, email_confirmed_at)
+      VALUES
+        ('11111111-1111-4111-8111-111111111111', 'founder@example.test', now()),
+        ('22222222-2222-4222-8222-222222222222', 'other@example.test', now());
     `);
     const files = fs.readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql")).sort();
     for (const name of files) {
