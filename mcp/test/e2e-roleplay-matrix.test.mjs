@@ -465,6 +465,17 @@ describe("E2E role-play matrix (PGlite, never prod)", { concurrency: false }, ()
           { status: 404 },
         );
       }
+      if (u.includes("/rest/v1/rpc/bootstrap_mcp_accept_pending_invites")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            email: IVELIN_SEED_EMAIL,
+            accepted: [],
+            labels: [...IVELIN_SEED_LABELS],
+          }),
+          { status: 200 },
+        );
+      }
       throw new Error(`unexpected fetch ${u}`);
     };
     try {
