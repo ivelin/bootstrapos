@@ -1,8 +1,9 @@
 -- Read-only. Lists every function, table, and policy granted to authenticated
 -- and classifies it. Run on staging. Does not write. Does not read row data.
 --
--- bootstrap_os-covered: a bootstrap object whose definition calls the subject
--- guard or an actor_* / is_member / has_role / has_rank helper.
+-- bootstrap_os-covered: a bootstrap object whose definition calls
+-- current_subject_active() or an actor_*() helper. A mention of has_rank()
+-- or held_label() alone is not coverage.
 -- bootstrap_os-uncovered: a bootstrap object granted to authenticated without that.
 -- other: everything else granted to authenticated (pirin-ai and auth).
 --
@@ -10,7 +11,7 @@
 -- bootstrap_ or is create_company_self_serve.
 
 WITH guard AS (
-  SELECT '(current_subject_active|subject_active|actor_email|actor_sub|actor_principal|resolved_actor_email|resolved_actor_sub|is_member|has_role|has_rank)\s*\('::text AS pat
+  SELECT '(current_subject_active|actor_email|actor_sub|actor_principal|resolved_actor_email|resolved_actor_sub)\s*\('::text AS pat
 ),
 funcs AS (
   SELECT
@@ -22,7 +23,8 @@ funcs AS (
       WHEN n.nspname = 'bootstrap_os'
         OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\_%' OR p.proname = 'create_company_self_serve'))
       THEN CASE
-        WHEN p.prosrc ~* (SELECT pat FROM guard)
+        WHEN p.proname = 'current_subject_active'
+          OR p.prosrc ~* (SELECT pat FROM guard)
         THEN 'bootstrap_os-covered'
         ELSE 'bootstrap_os-uncovered'
       END
