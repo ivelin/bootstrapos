@@ -11,9 +11,9 @@ DECLARE
   stripped text;
   block text := $blk$
   -- subject_active_guard
-  IF NULLIF(auth.jwt() ->> 'sub', ''::text) IS NOT NULL THEN
+  IF auth.uid() IS NOT NULL THEN
     IF NOT bootstrap_os.current_subject_active() THEN
-      RAISE EXCEPTION 'subject_inactive' USING ERRCODE = '28000';
+      RAISE EXCEPTION 'not_authorized' USING ERRCODE = '28000';
     END IF;
   END IF;
 $blk$;
@@ -34,6 +34,26 @@ BEGIN
   END LOOP;
 END
 $subject_active_strip$;
+
+-- Prior body of ensure_company_for_actor: caller email from the JWT,
+-- no subject guard. The rest of the 20261112 body is unchanged.
+DO $ensure_company_actor_email_down$
+DECLARE
+  def text;
+  prior text := $p$caller_email text := bootstrap_os.actor_email();$p$;
+  restored text := $p$caller_email text := NULLIF(lower(trim(auth.jwt() ->> 'email')), '');$p$;
+BEGIN
+  def := pg_get_functiondef('bootstrap_os.ensure_company_for_actor(text, text, boolean)'::regprocedure);
+  IF strpos(def, prior) = 0 THEN
+    RAISE EXCEPTION 'rollback could not find ensure_company_for_actor actor_email assignment';
+  END IF;
+  def := replace(def, prior, restored);
+  IF def ~ 'subject_active_guard' OR def ~ 'actor_email\(\)' THEN
+    RAISE EXCEPTION 'ensure_company_for_actor rollback left the new body in place';
+  END IF;
+  EXECUTE def;
+END
+$ensure_company_actor_email_down$;
 
 CREATE OR REPLACE FUNCTION public.bootstrap_os_held_label(p_company text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, bootstrap_os AS $$

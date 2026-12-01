@@ -6,6 +6,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -78,7 +79,13 @@ async function setJwt(target, sub, email) {
   await target.query("SELECT set_config('request.jwt.claim.role', 'authenticated', false)");
 }
 
-const WRITE_CALLS = {
+const ALPHA_ID = "(SELECT id FROM bootstrap_os.companies WHERE slug = 'alpha')";
+const ALPHA_IDEA =
+  "(SELECT i.id FROM bootstrap_os.ideas i JOIN bootstrap_os.companies c ON c.id = i.company_id WHERE c.slug = 'alpha' AND i.slug = 'default')";
+const GRANTED_CALLS = {
+  actor_email: "SELECT bootstrap_os.actor_email() AS result",
+  actor_principal: "SELECT bootstrap_os.actor_principal() AS result",
+  actor_sub: "SELECT bootstrap_os.actor_sub() AS result",
   bootstrap_mcp_accept_invite: "SELECT public.bootstrap_mcp_accept_invite('inv_fixture') AS result",
   bootstrap_mcp_accept_pending_invites: "SELECT public.bootstrap_mcp_accept_pending_invites('bos_fixture_token') AS result",
   bootstrap_mcp_invite_member: "SELECT public.bootstrap_mcp_invite_member('guest@example.test', 'alpha') AS result",
@@ -89,18 +96,30 @@ const WRITE_CALLS = {
     "SELECT public.bootstrap_os_change_acl('alpha', 'guest@example.test', 'email', 'advisor', 'grant') AS result",
   bootstrap_os_check_breakers: "SELECT public.bootstrap_os_check_breakers('alpha') AS result",
   bootstrap_os_create_company:
-    "SELECT public.bootstrap_os_create_company('alpha', 'alpha', true, 'because') AS result",
+    "SELECT public.bootstrap_os_create_company('freshco', 'Fresh', true, 'because') AS result",
   bootstrap_os_create_idea:
-    "SELECT public.bootstrap_os_create_idea('alpha', 'side', 'side', true, 'because') AS result",
+    "SELECT public.bootstrap_os_create_idea('freshboard', 'default', 'Fresh', true, 'because') AS result",
   bootstrap_os_create_starter_board: "SELECT public.bootstrap_os_create_starter_board() AS result",
+  bootstrap_os_get_journey: "SELECT public.bootstrap_os_get_journey('alpha', 'default') AS result",
+  bootstrap_os_get_sop: "SELECT public.bootstrap_os_get_sop('missing-sop', NULL) AS result",
   bootstrap_os_grant_super_admin: "SELECT public.bootstrap_os_grant_super_admin('guest@example.test') AS result",
-  bootstrap_os_import_ensure: "SELECT public.bootstrap_os_import_ensure('alpha') AS result",
+  bootstrap_os_import_ensure: "SELECT public.bootstrap_os_import_ensure('freshimport') AS result",
   bootstrap_os_invite_accept: "SELECT public.bootstrap_os_invite_accept('inv_fixture') AS result",
   bootstrap_os_invite_create:
     "SELECT public.bootstrap_os_invite_create('guest@example.test', '[\"alpha\"]'::jsonb) AS result",
+  bootstrap_os_invite_verify: "SELECT public.bootstrap_os_invite_verify('inv_fixture') AS result",
+  bootstrap_os_list_feedback: "SELECT public.bootstrap_os_list_feedback(10) AS result",
+  bootstrap_os_list_killed_ideas: "SELECT public.bootstrap_os_list_killed_ideas('alpha') AS result",
+  bootstrap_os_list_provenance:
+    "SELECT public.bootstrap_os_list_provenance('alpha', 'default', NULL, NULL, NULL) AS result",
+  bootstrap_os_list_sops: "SELECT public.bootstrap_os_list_sops() AS result",
+  bootstrap_os_list_subscribers: "SELECT public.bootstrap_os_list_subscribers('alpha') AS result",
+  bootstrap_os_list_webhook_deliveries_for_event:
+    "SELECT public.bootstrap_os_list_webhook_deliveries_for_event('alpha', 'default', 'post_comment') AS result",
+  bootstrap_os_my_starter_slug: "SELECT public.bootstrap_os_my_starter_slug() AS result",
   bootstrap_os_post_comment: "SELECT public.bootstrap_os_post_comment('alpha', 'default', 'x') AS result",
   bootstrap_os_put_journey:
-    "SELECT public.bootstrap_os_put_journey('alpha', 'default', 'because', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) AS result",
+    "SELECT public.bootstrap_os_put_journey('freshput', 'default', 'because', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) AS result",
   bootstrap_os_put_portfolio_score:
     "SELECT public.bootstrap_os_put_portfolio_score('alpha', 'default', 1, 1, 1, 'because', true) AS result",
   bootstrap_os_revoke_super_admin: "SELECT public.bootstrap_os_revoke_super_admin('guest@example.test') AS result",
@@ -109,7 +128,14 @@ const WRITE_CALLS = {
     "SELECT public.bootstrap_os_subscribe_board('alpha', 'default', 'guest@example.test', 'email', NULL, false) AS result",
   bootstrap_os_unsubscribe_board:
     "SELECT public.bootstrap_os_unsubscribe_board('alpha', 'default', 'guest@example.test', 'email') AS result",
-  create_company_self_serve: "SELECT public.create_company_self_serve('Alpha Subject') AS result",
+  create_company_self_serve: "SELECT public.create_company_self_serve('Fresh Serve') AS result",
+  current_subject_active: "SELECT bootstrap_os.current_subject_active() AS result",
+  has_role: `SELECT bootstrap_os.has_role(${ALPHA_ID}, 'founder') AS result`,
+  idea_company_id: `SELECT bootstrap_os.idea_company_id(${ALPHA_IDEA}) AS result`,
+  is_member: `SELECT bootstrap_os.is_member(${ALPHA_ID}) AS result`,
+  starter_block_subscriber: "SELECT bootstrap_os.starter_block_subscriber() AS result",
+  subscriber_is_acl_member:
+    `SELECT bootstrap_os.subscriber_is_acl_member(${ALPHA_ID}, 'deleted-subject@example.test', 'email') AS result`,
 };
 
 async function tableCounts(target) {
@@ -141,7 +167,8 @@ async function callInactive(target, sub, email, sql) {
     try {
       await target.exec("SET LOCAL ROLE authenticated");
       const res = await target.query(sql);
-      const value = res.rows[0]?.result ?? res.rows[0];
+      const row = res.rows[0];
+      const value = row && Object.prototype.hasOwnProperty.call(row, "result") ? row.result : row;
       denied = isDenied(value);
       detail = JSON.stringify(value).slice(0, 180);
       await target.exec("RESET ROLE");
@@ -223,12 +250,12 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     await setJwt(db, DELETED, "deleted-subject@example.test");
     const labels = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
     assert.equal(labels.authenticated, false);
-    assert.equal(labels.reason, "subject_inactive");
+    assert.equal(labels.reason, "not_authorized");
     const pending = (
       await db.query("SELECT public.bootstrap_mcp_accept_pending_invites($1) AS body", [TOKEN])
     ).rows[0].body;
     assert.equal(pending.ok, false);
-    assert.equal(pending.reason, "subject_inactive");
+    assert.equal(pending.reason, "not_authorized");
     const counts = (
       await db.query(`
         SELECT
@@ -244,11 +271,11 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     await db.exec("RESET ROLE");
     await setJwt(db, BANNED, "banned-subject@example.test");
     const banned = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
-    assert.equal(banned.reason, "subject_inactive");
+    assert.equal(banned.reason, "not_authorized");
     const bannedPending = (
       await db.query("SELECT public.bootstrap_mcp_accept_pending_invites($1) AS body", [TOKEN + "_ban"])
     ).rows[0].body;
-    assert.equal(bannedPending.reason, "subject_inactive");
+    assert.equal(bannedPending.reason, "not_authorized");
     assert.equal(
       (await db.query("SELECT count(*)::int AS n FROM public.bootstrap_mcp_oauth_subjects")).rows[0].n,
       0,
@@ -269,7 +296,7 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     );
     await setJwt(db, BANNED, "banned-subject@example.test");
     const gone = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
-    assert.equal(gone.reason, "subject_inactive");
+    assert.equal(gone.reason, "not_authorized");
     await db.query("UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day' WHERE id = $1", [
       BANNED,
     ]);
@@ -305,6 +332,31 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
         const outcome = await callInactive(db, subject[0], subject[1], sql);
         assert.equal(outcome.denied, true, `${subject[1]} ${sql} ${outcome.detail}`);
         assert.deepEqual(outcome.grew, [], `${subject[1]} wrote ${outcome.grew.join(",")}`);
+        for (const table of ["bootstrap_os.comments", "bootstrap_os.audit_events", "bootstrap_os.notify_outbox"]) {
+          assert.equal(outcome.grew.includes(table), false, `${subject[1]} ${table}`);
+        }
+      }
+    }
+  });
+
+  it("create_idea and put_journey on a fresh slug write nothing for a deleted or banned subject", async () => {
+    await db.exec("RESET ROLE");
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
+      [BANNED],
+    );
+    const calls = [
+      "SELECT public.bootstrap_os_create_idea('freshboard', 'default', 'Fresh', true, 'because') AS result",
+      "SELECT public.bootstrap_os_put_journey('freshput', 'default', 'because', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) AS result",
+    ];
+    for (const subject of [
+      [DELETED, "deleted-subject@example.test"],
+      [BANNED, "banned-subject@example.test"],
+    ]) {
+      for (const sql of calls) {
+        const outcome = await callInactive(db, subject[0], subject[1], sql);
+        assert.equal(outcome.denied, true, `${subject[1]} ${outcome.detail}`);
+        assert.deepEqual(outcome.grew, []);
       }
     }
   });
@@ -328,7 +380,7 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
         ORDER BY p.proname
       `)
     ).rows.map((row) => row.proname);
-    const missing = writes.filter((name) => !WRITE_CALLS[name]);
+    const missing = writes.filter((name) => !GRANTED_CALLS[name]);
     assert.deepEqual(missing, [], `add a typed fixture for ${missing.join(", ")}`);
     await db.query(
       "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
@@ -340,7 +392,7 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
         [DELETED, "deleted-subject@example.test"],
         [BANNED, "banned-subject@example.test"],
       ]) {
-        const outcome = await callInactive(db, subject[0], subject[1], WRITE_CALLS[name]);
+        const outcome = await callInactive(db, subject[0], subject[1], GRANTED_CALLS[name]);
         if (!outcome.denied || outcome.grew.length > 0) {
           leaks.push(`${name} ${subject[1]} denied=${outcome.denied} grew=${outcome.grew.join(",")} ${outcome.detail}`);
         }
@@ -367,7 +419,7 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     );
     await setJwt(db, ANON_SUBJECT, "anon-subject@example.test");
     const anon = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
-    assert.equal(anon.reason, "subject_inactive");
+    assert.equal(anon.reason, "not_authorized");
 
     await db.query(
       "UPDATE auth.users SET deleted_at = NULL, is_anonymous = false, banned_until = now() WHERE id = $1",
@@ -377,6 +429,120 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     const open = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
     assert.equal(open.authenticated, true, JSON.stringify(open));
     await db.query("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1", [BANNED]);
+  });
+
+  it("every function granted to authenticated has a fixture and denies an inactive subject", async () => {
+    await db.exec("RESET ROLE");
+    const granted = (
+      await db.query(`
+        SELECT p.proname
+        FROM pg_proc AS p
+        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+        WHERE p.prokind = 'f'
+          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND (
+            n.nspname = 'bootstrap_os'
+            OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\\_%' OR p.proname = 'create_company_self_serve'))
+          )
+        ORDER BY p.proname
+      `)
+    ).rows.map((row) => row.proname);
+    const missing = granted.filter((name) => !GRANTED_CALLS[name]);
+    assert.deepEqual(missing, [], `add a typed fixture for ${missing.join(", ")}`);
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
+      [BANNED],
+    );
+    const leaks = [];
+    for (const name of granted) {
+      for (const subject of [
+        [DELETED, "deleted-subject@example.test"],
+        [BANNED, "banned-subject@example.test"],
+      ]) {
+        const outcome = await callInactive(db, subject[0], subject[1], GRANTED_CALLS[name]);
+        if (!outcome.denied || outcome.grew.length > 0) {
+          leaks.push(`${name} ${subject[1]} denied=${outcome.denied} grew=${outcome.grew.join(",")} ${outcome.detail}`);
+        }
+      }
+    }
+    assert.deepEqual(leaks, []);
+  });
+
+  it("direct insert, update, and delete on tables granted to authenticated affect 0 rows", async () => {
+    await db.exec("RESET ROLE");
+    const tables = (
+      await db.query(`
+        SELECT n.nspname, c.relname,
+          has_table_privilege('authenticated', c.oid, 'INSERT') AS can_insert,
+          has_table_privilege('authenticated', c.oid, 'UPDATE') AS can_update,
+          has_table_privilege('authenticated', c.oid, 'DELETE') AS can_delete,
+          (
+            SELECT a.attname
+            FROM pg_attribute AS a
+            WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            ORDER BY a.attnum
+            LIMIT 1
+          ) AS col
+        FROM pg_class AS c
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'r'
+          AND (n.nspname = 'bootstrap_os' OR (n.nspname = 'public' AND c.relname LIKE 'bootstrap\\_%'))
+          AND (
+            has_table_privilege('authenticated', c.oid, 'INSERT')
+            OR has_table_privilege('authenticated', c.oid, 'UPDATE')
+            OR has_table_privilege('authenticated', c.oid, 'DELETE')
+          )
+        ORDER BY 1, 2
+      `)
+    ).rows;
+    assert.ok(tables.length > 0);
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
+      [BANNED],
+    );
+    const leaks = [];
+    for (const table of tables) {
+      const qual = `${table.nspname}.${table.relname}`;
+      const statements = [];
+      if (table.can_insert) statements.push(`INSERT INTO ${qual} DEFAULT VALUES`);
+      if (table.can_update && table.col) statements.push(`UPDATE ${qual} SET ${table.col} = ${table.col}`);
+      if (table.can_delete) statements.push(`DELETE FROM ${qual}`);
+      for (const subject of [
+        [DELETED, "deleted-subject@example.test"],
+        [BANNED, "banned-subject@example.test"],
+      ]) {
+        for (const sql of statements) {
+          const outcome = await callInactive(db, subject[0], subject[1], sql);
+          if (outcome.grew.length > 0) leaks.push(`${qual} ${subject[1]} ${sql} grew=${outcome.grew.join(",")}`);
+        }
+      }
+    }
+    assert.deepEqual(leaks, []);
+  });
+
+  it("a bootstrap function that reads auth.uid, auth.jwt, or auth.email without the shim fails", async () => {
+    const bare = (
+      await db.query(`
+        SELECT n.nspname, p.proname
+        FROM pg_proc AS p
+        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+        WHERE p.prokind = 'f'
+          AND (
+            n.nspname = 'bootstrap_os'
+            OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\\_%' OR p.proname = 'create_company_self_serve'))
+          )
+          AND p.prosrc ~ 'auth\\.(uid|jwt|email)\\s*\\('
+          AND p.prosrc !~ 'current_subject_active\\s*\\('
+          AND p.prosrc !~ 'subject_active_guard'
+          AND p.proname NOT IN (
+            'subject_active', 'current_subject_active',
+            'actor_email', 'actor_sub', 'actor_principal',
+            'resolved_actor_email', 'resolved_actor_sub'
+          )
+        ORDER BY 1, 2
+      `)
+    ).rows;
+    assert.deepEqual(bare, []);
   });
 
   it("catalog loop: inactive subject is denied on every authenticated bootstrap function, policy, and table", async () => {
@@ -499,8 +665,8 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
     const added = bareMs === 0 ? 0 : (guardedMs - bareMs) / bareMs;
     const line = `perf actor_email bare=${bareMs.toFixed(4)}ms guarded=${guardedMs.toFixed(4)}ms added=${(added * 100).toFixed(1)}% rounds=${rounds}`;
     console.log(line);
-    fs.mkdirSync("/opt/cursor/artifacts", { recursive: true });
-    fs.writeFileSync("/opt/cursor/artifacts/subject-active-perf.log", line + "\n");
+    const perfDir = fs.mkdtempSync(path.join(os.tmpdir(), "subject-active-perf-"));
+    fs.writeFileSync(path.join(perfDir, "perf.log"), line + "\n");
     assert.ok(guardedMs < 2 || added < 0.2, line);
   });
 
@@ -653,7 +819,9 @@ describe("fail-open catch returns 401", () => {
     );
     const body = JSON.parse(await res.text());
     assert.equal(res.status, 401);
-    assert.equal(body.reason, "subject_inactive");
+    assert.equal(body.reason, "not_authorized");
+    assert.equal(body.error_description.includes("deleted"), false);
+    assert.equal(body.error_description.includes("banned"), false);
   });
 
   it("subject_inactive from labels is 401 before a journey tool runs", async () => {
@@ -704,7 +872,8 @@ describe("fail-open catch returns 401", () => {
     );
     const body = JSON.parse(await res.text());
     assert.equal(res.status, 401);
-    assert.equal(body.reason, "subject_inactive");
+    assert.equal(body.reason, "not_authorized");
+    assert.equal(String(body.error_description).includes("deleted"), false);
     assert.deepEqual(calls, []);
   });
 });

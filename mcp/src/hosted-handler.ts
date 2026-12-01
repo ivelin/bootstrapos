@@ -120,6 +120,8 @@ export function unauthorizedGatedToolResponse(
   };
   const reason = whoami?.reason ?? actor?.reason;
   const notInvited = reason === "not_invited";
+  const genericReason =
+    reason === "subject_inactive" || reason === "not_authorized" ? "not_authorized" : reason;
   return new Response(
     JSON.stringify({
       error: "invalid_token",
@@ -128,7 +130,7 @@ export function unauthorizedGatedToolResponse(
         : "Gated tools require a pirin.ai access token. Public OS tools stay open. Login lives on pirin.ai — not this host.",
       identityStore: actor?.identityStore ?? whoami?.identityStore ?? "unset",
       resource,
-      reason: reason ?? null,
+      reason: genericReason ?? null,
     }),
     { status: 401, headers },
   );
@@ -180,7 +182,8 @@ async function bindVerifiedSession(authorization: string | null): Promise<Hosted
     raw.reason === "identity_store_unset" ||
     raw.reason === "identity_lookup_failed" ||
     raw.reason === "identity_upstream_unavailable" ||
-    raw.reason === "subject_inactive"
+    raw.reason === "subject_inactive" ||
+    raw.reason === "not_authorized"
   ) {
     return raw;
   }
@@ -195,11 +198,11 @@ async function bindVerifiedSession(authorization: string | null): Promise<Hosted
       { email: whoami.email, sub: claims?.sub ?? whoami.sub, labels: whoami.labels },
       storeToken,
     );
-    if (!pending.ok && pending.reason === "subject_inactive") {
+    if (!pending.ok && (pending.reason === "subject_inactive" || pending.reason === "not_authorized")) {
       return {
         authenticated: false,
         labels: [],
-        reason: "subject_inactive",
+        reason: "not_authorized",
         identityStore: raw.identityStore ?? "supabase",
       };
     }
@@ -428,7 +431,11 @@ export async function handleHostedReadFetch(req: Request): Promise<Response> {
           return unauthorizedGatedToolResponse(whoami, req);
         }
         // Labels miss. Do not trust the at+jwt claims as an actor.
-        if (whoami.reason === "identity_lookup_failed" || whoami.reason === "subject_inactive") {
+        if (
+          whoami.reason === "identity_lookup_failed" ||
+          whoami.reason === "subject_inactive" ||
+          whoami.reason === "not_authorized"
+        ) {
           return unauthorizedGatedToolResponse(whoami, req);
         }
         actor = resolveGatedActor(authorization);
