@@ -1,5 +1,17 @@
 [
   {
+    "name": "actor_email",
+    "class": "read"
+  },
+  {
+    "name": "actor_principal",
+    "class": "read"
+  },
+  {
+    "name": "actor_sub",
+    "class": "read"
+  },
+  {
     "name": "bootstrap_mcp_accept_invite",
     "class": "accept-invite"
   },
@@ -126,6 +138,10 @@
   {
     "name": "create_company_self_serve",
     "class": "create-own"
+  },
+  {
+    "name": "current_subject_active",
+    "class": "read"
   },
   {
     "name": "starter_block_subscriber",
