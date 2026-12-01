@@ -22,6 +22,7 @@ const classifyPath = path.join(__dirname, "..", "scripts", "classify-authenticat
 const DELETED = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const LIVE = "11111111-1111-4111-8111-111111111111";
 const BANNED = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ANON_SUBJECT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TOKEN = "bos_deleted_subject_token";
 
 const PRELUDE = `
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS auth.users (
   email text,
   email_confirmed_at timestamptz,
   deleted_at timestamptz,
-  banned_until timestamptz
+  banned_until timestamptz,
+  is_anonymous boolean
 );
 CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -76,6 +78,86 @@ async function setJwt(target, sub, email) {
   await target.query("SELECT set_config('request.jwt.claim.role', 'authenticated', false)");
 }
 
+const WRITE_CALLS = {
+  bootstrap_mcp_accept_invite: "SELECT public.bootstrap_mcp_accept_invite('inv_fixture') AS result",
+  bootstrap_mcp_accept_pending_invites: "SELECT public.bootstrap_mcp_accept_pending_invites('bos_fixture_token') AS result",
+  bootstrap_mcp_invite_member: "SELECT public.bootstrap_mcp_invite_member('guest@example.test', 'alpha') AS result",
+  bootstrap_mcp_mint_token: "SELECT public.bootstrap_mcp_mint_token() AS result",
+  bootstrap_mcp_my_labels: "SELECT public.bootstrap_mcp_my_labels() AS result",
+  bootstrap_mcp_whoami: "SELECT public.bootstrap_mcp_whoami('bos_fixture_token') AS result",
+  bootstrap_os_change_acl:
+    "SELECT public.bootstrap_os_change_acl('alpha', 'guest@example.test', 'email', 'advisor', 'grant') AS result",
+  bootstrap_os_check_breakers: "SELECT public.bootstrap_os_check_breakers('alpha') AS result",
+  bootstrap_os_create_company:
+    "SELECT public.bootstrap_os_create_company('alpha', 'alpha', true, 'because') AS result",
+  bootstrap_os_create_idea:
+    "SELECT public.bootstrap_os_create_idea('alpha', 'side', 'side', true, 'because') AS result",
+  bootstrap_os_create_starter_board: "SELECT public.bootstrap_os_create_starter_board() AS result",
+  bootstrap_os_grant_super_admin: "SELECT public.bootstrap_os_grant_super_admin('guest@example.test') AS result",
+  bootstrap_os_import_ensure: "SELECT public.bootstrap_os_import_ensure('alpha') AS result",
+  bootstrap_os_invite_accept: "SELECT public.bootstrap_os_invite_accept('inv_fixture') AS result",
+  bootstrap_os_invite_create:
+    "SELECT public.bootstrap_os_invite_create('guest@example.test', '[\"alpha\"]'::jsonb) AS result",
+  bootstrap_os_post_comment: "SELECT public.bootstrap_os_post_comment('alpha', 'default', 'x') AS result",
+  bootstrap_os_put_journey:
+    "SELECT public.bootstrap_os_put_journey('alpha', 'default', 'because', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) AS result",
+  bootstrap_os_put_portfolio_score:
+    "SELECT public.bootstrap_os_put_portfolio_score('alpha', 'default', 1, 1, 1, 'because', true) AS result",
+  bootstrap_os_revoke_super_admin: "SELECT public.bootstrap_os_revoke_super_admin('guest@example.test') AS result",
+  bootstrap_os_submit_feedback: "SELECT public.bootstrap_os_submit_feedback('{\"note\":\"x\"}'::jsonb) AS result",
+  bootstrap_os_subscribe_board:
+    "SELECT public.bootstrap_os_subscribe_board('alpha', 'default', 'guest@example.test', 'email', NULL, false) AS result",
+  bootstrap_os_unsubscribe_board:
+    "SELECT public.bootstrap_os_unsubscribe_board('alpha', 'default', 'guest@example.test', 'email') AS result",
+  create_company_self_serve: "SELECT public.create_company_self_serve('Alpha Subject') AS result",
+};
+
+async function tableCounts(target) {
+  const tables = (
+    await target.query(`
+      SELECT n.nspname, c.relname
+      FROM pg_class AS c
+      JOIN pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND n.nspname IN ('public', 'bootstrap_os')
+      ORDER BY 1, 2
+    `)
+  ).rows;
+  const counts = {};
+  for (const table of tables) {
+    const key = `${table.nspname}.${table.relname}`;
+    counts[key] = (await target.query(`SELECT count(*)::int AS n FROM ${key}`)).rows[0].n;
+  }
+  return counts;
+}
+
+async function callInactive(target, sub, email, sql) {
+  await target.exec("BEGIN");
+  try {
+    await setJwt(target, sub, email);
+    const before = await tableCounts(target);
+    await target.exec("SAVEPOINT call");
+    let denied = false;
+    let detail = "";
+    try {
+      await target.exec("SET LOCAL ROLE authenticated");
+      const res = await target.query(sql);
+      const value = res.rows[0]?.result ?? res.rows[0];
+      denied = isDenied(value);
+      detail = JSON.stringify(value).slice(0, 180);
+      await target.exec("RESET ROLE");
+    } catch (error) {
+      denied = true;
+      detail = error.message;
+      await target.exec("ROLLBACK TO SAVEPOINT call");
+    }
+    const after = await tableCounts(target);
+    const grew = Object.keys(after).filter((key) => after[key] !== before[key]);
+    return { denied, detail, grew };
+  } finally {
+    await target.exec("ROLLBACK");
+  }
+}
+
 function isDenied(value) {
   if (value == null || value === false) return true;
   if (typeof value === "number") return value === 0;
@@ -99,7 +181,8 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
         ('live-subject@example.test', '${LIVE}'),
         ('banned-subject@example.test', '${BANNED}');
       INSERT INTO public.bootstrap_company_labels (mentee_id, label)
-      SELECT id, 'alpha' FROM public.bootstrap_mcp_mentees WHERE email = 'deleted-subject@example.test';
+      SELECT id, 'alpha' FROM public.bootstrap_mcp_mentees
+      WHERE email IN ('deleted-subject@example.test', 'banned-subject@example.test');
       INSERT INTO public.bootstrap_company_labels (mentee_id, label)
       SELECT id, 'bravo' FROM public.bootstrap_mcp_mentees WHERE email = 'live-subject@example.test';
       INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
@@ -116,6 +199,15 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
       INSERT INTO bootstrap_os.ideas (company_id, slug, name, journey_phase, loop_stage, current_gate, scoreboard)
       SELECT id, 'default', 'alpha-subject', 1, 1, 'hold', '{"schema_version":1}'::jsonb
       FROM bootstrap_os.companies WHERE slug = 'alpha-subject';
+      INSERT INTO bootstrap_os.companies (slug, label) VALUES ('alpha', 'alpha')
+      ON CONFLICT (slug) DO NOTHING;
+      INSERT INTO bootstrap_os.ideas (company_id, slug, name, journey_phase, loop_stage, current_gate, scoreboard)
+      SELECT c.id, 'default', 'alpha', 1, 1, 'hold', '{"schema_version":1}'::jsonb
+      FROM bootstrap_os.companies c
+      WHERE c.slug = 'alpha'
+        AND NOT EXISTS (
+          SELECT 1 FROM bootstrap_os.ideas i WHERE i.company_id = c.id AND i.slug = 'default'
+        );
     `);
   });
 
@@ -194,6 +286,97 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
       0,
     );
     await db.query("UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", [LIVE]);
+  });
+
+  it("deleted and banned subjects who hold label alpha cannot post a comment or invite", async () => {
+    await db.exec("RESET ROLE");
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
+      [BANNED],
+    );
+    for (const subject of [
+      [DELETED, "deleted-subject@example.test"],
+      [BANNED, "banned-subject@example.test"],
+    ]) {
+      for (const sql of [
+        "SELECT public.bootstrap_os_post_comment('alpha', 'default', 'x') AS result",
+        "SELECT public.bootstrap_mcp_invite_member('guest@example.test', 'alpha') AS result",
+      ]) {
+        const outcome = await callInactive(db, subject[0], subject[1], sql);
+        assert.equal(outcome.denied, true, `${subject[1]} ${sql} ${outcome.detail}`);
+        assert.deepEqual(outcome.grew, [], `${subject[1]} wrote ${outcome.grew.join(",")}`);
+      }
+    }
+  });
+
+  it("every authenticated write RPC denies a deleted subject and a banned subject", async () => {
+    await db.exec("RESET ROLE");
+    const writes = (
+      await db.query(`
+        SELECT p.proname
+        FROM pg_proc AS p
+        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+        JOIN pg_type AS t ON t.oid = p.prorettype
+        WHERE p.prokind = 'f'
+          AND t.typname <> 'trigger'
+          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND (
+            n.nspname = 'bootstrap_os'
+            OR (n.nspname = 'public' AND (p.proname LIKE 'bootstrap\\_%' OR p.proname = 'create_company_self_serve'))
+          )
+          AND p.prosrc ~* '(^|[^a-z_])(insert|update|delete)([^a-z_]|$)'
+        ORDER BY p.proname
+      `)
+    ).rows.map((row) => row.proname);
+    const missing = writes.filter((name) => !WRITE_CALLS[name]);
+    assert.deepEqual(missing, [], `add a typed fixture for ${missing.join(", ")}`);
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, banned_until = now() + interval '1 day', is_anonymous = false WHERE id = $1",
+      [BANNED],
+    );
+    const leaks = [];
+    for (const name of writes) {
+      for (const subject of [
+        [DELETED, "deleted-subject@example.test"],
+        [BANNED, "banned-subject@example.test"],
+      ]) {
+        const outcome = await callInactive(db, subject[0], subject[1], WRITE_CALLS[name]);
+        if (!outcome.denied || outcome.grew.length > 0) {
+          leaks.push(`${name} ${subject[1]} denied=${outcome.denied} grew=${outcome.grew.join(",")} ${outcome.detail}`);
+        }
+      }
+    }
+    assert.deepEqual(leaks, []);
+  });
+
+  it("an anonymous auth.users row is inactive, and a ban that expires now is active", async () => {
+    await db.exec("RESET ROLE");
+    await db.query(
+      `INSERT INTO auth.users (id, email, email_confirmed_at, is_anonymous)
+       VALUES ($1, 'anon-subject@example.test', now(), true)`,
+      [ANON_SUBJECT],
+    );
+    await db.query(
+      `INSERT INTO public.bootstrap_mcp_mentees (email, auth_user_id)
+       VALUES ('anon-subject@example.test', $1)`,
+      [ANON_SUBJECT],
+    );
+    await db.query(
+      `INSERT INTO public.bootstrap_company_labels (mentee_id, label)
+       SELECT id, 'alpha' FROM public.bootstrap_mcp_mentees WHERE email = 'anon-subject@example.test'`,
+    );
+    await setJwt(db, ANON_SUBJECT, "anon-subject@example.test");
+    const anon = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(anon.reason, "subject_inactive");
+
+    await db.query(
+      "UPDATE auth.users SET deleted_at = NULL, is_anonymous = false, banned_until = now() WHERE id = $1",
+      [BANNED],
+    );
+    await setJwt(db, BANNED, "banned-subject@example.test");
+    const open = (await db.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+    assert.equal(open.authenticated, true, JSON.stringify(open));
+    await db.query("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1", [BANNED]);
   });
 
   it("catalog loop: inactive subject is denied on every authenticated bootstrap function, policy, and table", async () => {
@@ -345,6 +528,18 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
         )
       ).rows[0].def;
       assert.equal(pending.includes("subject_inactive"), false);
+      const held = (
+        await scratch.query(
+          "SELECT pg_get_functiondef('public.bootstrap_os_held_label(text)'::regprocedure) AS def",
+        )
+      ).rows[0].def;
+      assert.equal(held.includes("current_subject_active"), false);
+      const rank = (
+        await scratch.query(
+          "SELECT pg_get_functiondef('bootstrap_os.has_rank(uuid, integer)'::regprocedure) AS def",
+        )
+      ).rows[0].def;
+      assert.equal(rank.includes("current_subject_active"), false);
       assert.equal(
         (await scratch.query("SELECT count(*)::int AS n FROM pg_proc WHERE prosrc LIKE '%subject_active_guard%'")).rows[0]
           .n,

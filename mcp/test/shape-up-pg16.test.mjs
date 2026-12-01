@@ -150,7 +150,8 @@ describe("PostgreSQL 16 shape-up put", { concurrency: false }, () => {
         email text,
         email_confirmed_at timestamptz,
         deleted_at timestamptz,
-        banned_until timestamptz
+        banned_until timestamptz,
+        is_anonymous boolean
       );
       INSERT INTO auth.users (id, email, email_confirmed_at)
       VALUES

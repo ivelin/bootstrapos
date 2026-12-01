@@ -35,6 +35,44 @@ BEGIN
 END
 $subject_active_strip$;
 
+CREATE OR REPLACE FUNCTION public.bootstrap_os_held_label(p_company text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, bootstrap_os AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.bootstrap_mcp_mentees m
+    JOIN public.bootstrap_company_labels l ON l.mentee_id = m.id
+    WHERE l.label = lower(p_company)
+      AND (
+        m.email = NULLIF(lower(auth.jwt() ->> 'email'), '')
+        OR m.auth_user_id::text = NULLIF(auth.jwt() ->> 'sub', '')
+      )
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION bootstrap_os.has_rank(p_company_id uuid, p_min_rank int)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = pg_catalog, bootstrap_os, public
+AS $$
+  SELECT COALESCE(
+    (
+      SELECT MAX(bootstrap_os.rank_of(a.role))
+      FROM bootstrap_os.company_acl a
+      WHERE a.company_id = p_company_id
+        AND (
+          (a.principal_kind = 'email' AND a.principal = bootstrap_os.actor_email())
+          OR (a.principal_kind = 'sub' AND a.principal = bootstrap_os.actor_sub())
+        )
+    ),
+    CASE
+      WHEN public.bootstrap_os_held_label(
+        (SELECT c.slug FROM bootstrap_os.companies c WHERE c.id = p_company_id)
+      ) THEN 2
+      ELSE 0
+    END
+  ) >= p_min_rank;
+$$;
+
 CREATE OR REPLACE FUNCTION bootstrap_os.actor_principal()
 RETURNS text
 LANGUAGE sql
@@ -151,6 +189,72 @@ CREATE POLICY feedback_blob_select_own ON bootstrap_os.feedback_blob
         AND f.actor_id = COALESCE(NULLIF(auth.jwt() ->> 'sub', ''), NULLIF(lower(auth.jwt() ->> 'email'), ''))
     )
   );
+
+DROP POLICY IF EXISTS audit_events_select_owner ON bootstrap_os.audit_events;
+CREATE POLICY audit_events_select_owner ON bootstrap_os.audit_events
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.has_role(company_id, 'founder', 'owner'));
+
+DROP POLICY IF EXISTS board_subscribers_delete_founder ON bootstrap_os.board_subscribers;
+CREATE POLICY board_subscribers_delete_founder ON bootstrap_os.board_subscribers
+  FOR DELETE TO authenticated
+  USING (bootstrap_os.has_role(company_id, 'founder', 'founder_authorized'));
+
+DROP POLICY IF EXISTS board_subscribers_insert_founder ON bootstrap_os.board_subscribers;
+CREATE POLICY board_subscribers_insert_founder ON bootstrap_os.board_subscribers
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bootstrap_os.has_role(company_id, 'founder', 'founder_authorized')
+    AND bootstrap_os.subscriber_is_acl_member(company_id, principal, principal_kind)
+  );
+
+DROP POLICY IF EXISTS board_subscribers_select_member ON bootstrap_os.board_subscribers;
+CREATE POLICY board_subscribers_select_member ON bootstrap_os.board_subscribers
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(company_id));
+
+DROP POLICY IF EXISTS comments_insert_advisor ON bootstrap_os.comments;
+CREATE POLICY comments_insert_advisor ON bootstrap_os.comments
+  FOR INSERT TO authenticated
+  WITH CHECK (bootstrap_os.has_role(bootstrap_os.idea_company_id(idea_id), 'advisor'));
+
+DROP POLICY IF EXISTS comments_select_member ON bootstrap_os.comments;
+CREATE POLICY comments_select_member ON bootstrap_os.comments
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(bootstrap_os.idea_company_id(idea_id)));
+
+DROP POLICY IF EXISTS companies_select_member ON bootstrap_os.companies;
+CREATE POLICY companies_select_member ON bootstrap_os.companies
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(id));
+
+DROP POLICY IF EXISTS gate_events_insert_founder ON bootstrap_os.gate_events;
+CREATE POLICY gate_events_insert_founder ON bootstrap_os.gate_events
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bootstrap_os.has_role(bootstrap_os.idea_company_id(idea_id), 'founder', 'founder_authorized')
+  );
+
+DROP POLICY IF EXISTS gate_events_select_member ON bootstrap_os.gate_events;
+CREATE POLICY gate_events_select_member ON bootstrap_os.gate_events
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(bootstrap_os.idea_company_id(idea_id)));
+
+DROP POLICY IF EXISTS ideas_select_member ON bootstrap_os.ideas;
+CREATE POLICY ideas_select_member ON bootstrap_os.ideas
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(company_id));
+
+DROP POLICY IF EXISTS ideas_update_founder ON bootstrap_os.ideas;
+CREATE POLICY ideas_update_founder ON bootstrap_os.ideas
+  FOR UPDATE TO authenticated
+  USING (bootstrap_os.has_role(company_id, 'founder', 'founder_authorized'))
+  WITH CHECK (bootstrap_os.has_role(company_id, 'founder', 'founder_authorized'));
+
+DROP POLICY IF EXISTS notify_outbox_select_member ON bootstrap_os.notify_outbox;
+CREATE POLICY notify_outbox_select_member ON bootstrap_os.notify_outbox
+  FOR SELECT TO authenticated
+  USING (bootstrap_os.is_member(company_id));
 
 -- 20261115 definitions of the five functions that migration replaced.
 -- Third-party auth: pirin.ai at+jwt may have no auth.users row.
