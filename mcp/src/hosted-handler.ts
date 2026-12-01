@@ -179,7 +179,8 @@ async function bindVerifiedSession(authorization: string | null): Promise<Hosted
     raw.reason === "not_a_pirin_access_token" ||
     raw.reason === "identity_store_unset" ||
     raw.reason === "identity_lookup_failed" ||
-    raw.reason === "identity_upstream_unavailable"
+    raw.reason === "identity_upstream_unavailable" ||
+    raw.reason === "subject_inactive"
   ) {
     return raw;
   }
@@ -194,6 +195,14 @@ async function bindVerifiedSession(authorization: string | null): Promise<Hosted
       { email: whoami.email, sub: claims?.sub ?? whoami.sub, labels: whoami.labels },
       storeToken,
     );
+    if (!pending.ok && pending.reason === "subject_inactive") {
+      return {
+        authenticated: false,
+        labels: [],
+        reason: "subject_inactive",
+        identityStore: raw.identityStore ?? "supabase",
+      };
+    }
     if (!pending.ok && pending.reason === "invalid_token") {
       return {
         authenticated: false,
@@ -203,7 +212,13 @@ async function bindVerifiedSession(authorization: string | null): Promise<Hosted
       };
     }
   } catch {
-    return whoami;
+    // Fail closed. A thrown lookup must not leave the caller signed in.
+    return {
+      authenticated: false,
+      labels: [],
+      reason: "identity_lookup_failed",
+      identityStore: raw.identityStore ?? "supabase",
+    };
   }
   return presentVerifiedWhoami(await resolveHostedWhoami(authorization));
 }
@@ -413,7 +428,7 @@ export async function handleHostedReadFetch(req: Request): Promise<Response> {
           return unauthorizedGatedToolResponse(whoami, req);
         }
         // Labels miss. Do not trust the at+jwt claims as an actor.
-        if (whoami.reason === "identity_lookup_failed") {
+        if (whoami.reason === "identity_lookup_failed" || whoami.reason === "subject_inactive") {
           return unauthorizedGatedToolResponse(whoami, req);
         }
         actor = resolveGatedActor(authorization);
