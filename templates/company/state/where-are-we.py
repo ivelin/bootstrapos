@@ -219,9 +219,10 @@ def _as_initiatives(state: dict) -> list[dict]:
                 "id": "legacy-constraint",
                 "kind": "customer_check",
                 "premise": constraint.strip(),
+                "killLine": "",
                 "status": "active",
                 "last": "",
-                "next": constraint.strip(),
+                "next": "",
             }
         )
     supporting = state.get("supporting") if isinstance(state.get("supporting"), list) else []
@@ -382,7 +383,12 @@ def _card_lines(state: dict) -> list[str]:
         goal = measure.rstrip(".") or "to name what done looks like"
     sells = sells.rstrip(".")
     nxt = _plain(bottleneck.get("next")) if bottleneck else ""
-    next_line = nxt if nxt.endswith(".") else (f"{nxt}." if nxt else "Name who does the next step.")
+    if bottleneck and not nxt:
+        next_line = "No step is written down yet."
+    else:
+        next_line = nxt if nxt.endswith(".") else (f"{nxt}." if nxt else "Name who does the next step.")
+    kill = _plain(bottleneck.get("killLine")) if bottleneck else ""
+    stop_line = "**Stop rule:** Write a dated stop rule." if bottleneck and not kill else ""
     seen: set[str] = set()
     headline = _gloss_people(f"**{label}**: {sells}. The goal is {goal}.", seen)
     lines = [
@@ -464,6 +470,8 @@ def _card_lines(state: dict) -> list[str]:
             continue
         lines.append(f"| {title} | | | |")
         lines.extend(buckets[key])
+    if stop_line:
+        lines.extend(["", stop_line])
     lines.extend(
         [
             "",
