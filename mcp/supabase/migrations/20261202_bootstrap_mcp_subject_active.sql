@@ -33,14 +33,14 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
-  v_sub text;
+  v_sub uuid;
 BEGIN
-  v_sub := NULLIF(auth.jwt() ->> 'sub', ''::text);
-  IF v_sub IS NULL
-     OR v_sub !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN
+  -- Same identity source as the policies: auth.uid() is the JWT sub.
+  v_sub := auth.uid();
+  IF v_sub IS NULL THEN
     RETURN false;
   END IF;
-  RETURN coalesce(bootstrap_os.subject_active(v_sub::uuid), false);
+  RETURN coalesce(bootstrap_os.subject_active(v_sub), false);
 EXCEPTION WHEN OTHERS THEN
   RETURN false;
 END;
@@ -368,7 +368,8 @@ AS $$
   END;
 $$;
 
--- Labels and accept check the subject before any write and return subject_inactive.
+-- Labels and accept check the subject before any write. The reason is
+-- not_authorized so PostgREST does not reveal deleted, banned, or anonymous.
 CREATE OR REPLACE FUNCTION public.bootstrap_mcp_my_labels()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -392,7 +393,7 @@ BEGIN
       'authenticated', false,
       'labels', '[]'::jsonb,
       'role', 'unset',
-      'reason', 'subject_inactive'
+      'reason', 'not_authorized'
     );
   END IF;
 
@@ -460,7 +461,7 @@ BEGIN
 
   -- Before any insert. A missing, deleted, or banned subject does not mint rows.
   IF NOT coalesce(bootstrap_os.current_subject_active(), false) THEN
-    RETURN jsonb_build_object('ok', false, 'reason', 'subject_inactive');
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_authorized');
   END IF;
 
   -- JWT email. A GoTrue user who exists and is unconfirmed stays blocked.
@@ -568,11 +569,11 @@ REVOKE ALL ON FUNCTION public.bootstrap_mcp_accept_pending_invites(text) FROM PU
 GRANT EXECUTE ON FUNCTION public.bootstrap_mcp_my_labels() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.bootstrap_mcp_accept_pending_invites(text) TO authenticated;
 
--- Every other plpgsql function granted to authenticated in the bootstrap
--- schemas calls current_subject_active() itself. A mention of has_rank()
--- or actor_email() is not coverage: those helpers used to hide post_comment
--- and invite_member. A present sub that is inactive raises subject_inactive
--- before the body runs. No sub (anon SOP reads, owner seeds) is left unchanged.
+-- Every other plpgsql function in the bootstrap schemas, granted or not,
+-- calls current_subject_active() itself. A mention of has_rank() or
+-- actor_email() is not coverage. A present sub that is inactive raises
+-- not_authorized before the body runs, so the statement rolls back.
+-- No sub (anon SOP reads, owner seeds) is left unchanged.
 DO $subject_active_inject$
 DECLARE
   r record;
@@ -583,9 +584,9 @@ DECLARE
   injected text;
   block text := $blk$
   -- subject_active_guard
-  IF NULLIF(auth.jwt() ->> 'sub', ''::text) IS NOT NULL THEN
+  IF auth.uid() IS NOT NULL THEN
     IF NOT bootstrap_os.current_subject_active() THEN
-      RAISE EXCEPTION 'subject_inactive' USING ERRCODE = '28000';
+      RAISE EXCEPTION 'not_authorized' USING ERRCODE = '28000';
     END IF;
   END IF;
 $blk$;
@@ -596,7 +597,6 @@ BEGIN
     JOIN pg_namespace AS n ON n.oid = p.pronamespace
     JOIN pg_language AS l ON l.oid = p.prolang
     WHERE l.lanname = 'plpgsql'
-      AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
       AND (
         n.nspname = 'bootstrap_os'
         OR (
@@ -628,3 +628,23 @@ BEGIN
   END LOOP;
 END
 $subject_active_inject$;
+
+-- ensure_company_for_actor creates the company before has_rank when p_create
+-- is true. The injected guard raises first. The email used for the founder
+-- ACL comes from actor_email(), which is null when the subject is inactive.
+DO $ensure_company_actor_email$
+DECLARE
+  def text;
+  prior text := $p$caller_email text := NULLIF(lower(trim(auth.jwt() ->> 'email')), '');$p$;
+BEGIN
+  def := pg_get_functiondef('bootstrap_os.ensure_company_for_actor(text, text, boolean)'::regprocedure);
+  IF strpos(def, prior) = 0 THEN
+    RAISE EXCEPTION 'ensure_company_for_actor caller_email assignment was not the 20261112 text';
+  END IF;
+  def := replace(def, prior, 'caller_email text := bootstrap_os.actor_email();');
+  IF def !~ 'subject_active_guard' OR def !~ 'not_authorized' THEN
+    RAISE EXCEPTION 'ensure_company_for_actor lost the subject guard';
+  END IF;
+  EXECUTE def;
+END
+$ensure_company_actor_email$;

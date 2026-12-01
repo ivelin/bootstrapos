@@ -145,7 +145,7 @@ export type AcceptPendingOk = {
 
 export type AcceptPendingResult =
   | AcceptPendingOk
-  | { ok: false; reason: "email_required" | "invalid_token" | "subject_inactive" | "invite_store_unset" | "invite_rpc_failed"; status?: number; body?: string };
+  | { ok: false; reason: "email_required" | "invalid_token" | "subject_inactive" | "not_authorized" | "invite_store_unset" | "invite_rpc_failed"; status?: number; body?: string };
 
 export const INVITE_RPC_BODY_CLIP = 800;
 
