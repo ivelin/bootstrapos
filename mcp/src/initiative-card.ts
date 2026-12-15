@@ -364,7 +364,7 @@ export function normalizeInitiatives(
       !evidence ||
       !premise ||
       !measure ||
-      !killLine
+      (!opts?.forDisplay && !killLine)
     ) {
       return { ok: false, error: INITIATIVE_INVALID };
     }
@@ -463,16 +463,18 @@ export function initiativesFromLegacy(
   const endedBecause =
     opts.killed && typeof postmortem?.why === "string" ? postmortem.why.trim().slice(0, TEXT_MAX) : "";
   // A killed board keeps the bet as a closed row. It must not stay a live pay-or-use check.
+  // Bottleneck-only boards have no founder kill line and no founder next step.
+  // Leave both blank. The readout asks for them. Do not copy the bottleneck sentence.
   if (constraint && !opts.killed) {
     rows.push({
       id: "legacy-constraint",
       kind: "customer_check",
       premise: constraint.slice(0, TEXT_MAX),
       measure: "pay or use",
-      killLine: constraint.slice(0, TEXT_MAX),
+      killLine: "",
       status: "active",
       last: "",
-      next: constraint.slice(0, TEXT_MAX),
+      next: "",
       outcome: "none",
       impact: "none",
       evidence: "stated",
@@ -1282,11 +1284,21 @@ function sectionLines(title: string, rows: SpokenRow[]): string[] {
   ];
 }
 
+/** Empty kill line on a live bet. Not a dated template. */
+export const DATED_STOP_RULE_PROMPT = "Write a dated stop rule.";
+
 function nextSentence(row: Initiative | null, killed: boolean): string {
   if (killed) return "Leave this stopped.";
   const next = row ? plainCardText(row.next) : "";
   if (!next || next === "—") return "No step is written down yet.";
   return next.endsWith(".") ? next : `${next}.`;
+}
+
+function stopRuleLine(card: InitiativeCard | null | undefined, killed: boolean): string {
+  if (killed || !card?.bottleneck) return "";
+  const kill = plainCardText(card.bottleneck.killLine);
+  if (kill && kill !== "—") return "";
+  return `**Stop rule:** ${DATED_STOP_RULE_PROMPT}`;
 }
 
 /** Buyer, not the bet title. A missing buyer stays an honest empty. */
@@ -1467,6 +1479,7 @@ export function formatSpokenCard(input: {
   const namedStep =
     prefix && step && !step.toLowerCase().startsWith(prefix.toLowerCase()) ? `${prefix}${step}` : step;
   const next = introducePeople(`**Next:** ${namedStep}`, seen);
+  const stop = stopRuleLine(card, killed);
   const lines = [
     headline,
     "",
@@ -1474,6 +1487,7 @@ export function formatSpokenCard(input: {
     "|---|---|---|---|",
     ...table,
     "",
+    ...(stop ? [stop, ""] : []),
     FOUNDER_CARD_LEGEND,
     "",
     next,
