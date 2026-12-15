@@ -370,11 +370,13 @@ $$;
 
 -- Labels and accept check the subject before any write. The reason is
 -- not_authorized so PostgREST does not reveal deleted, banned, or anonymous.
+-- Current bootstrap_mcp_my_labels body from 20261116 (keeps discount_class and
+-- search_path ''), plus the inactive-subject early return.
 CREATE OR REPLACE FUNCTION public.bootstrap_mcp_my_labels()
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   uid uuid := auth.uid();
@@ -403,12 +405,14 @@ BEGIN
   WHERE auth_user_id = uid OR email = user_email;
 
   IF found_id IS NULL THEN
+    -- Class uses auth.uid() and actor_email() only. No caller-supplied id.
     RETURN jsonb_build_object(
       'authenticated', false,
       'email', user_email,
       'labels', '[]'::jsonb,
       'role', 'unset',
-      'reason', 'not_invited'
+      'reason', 'not_invited',
+      'discount_class', public.bootstrap_os_discount_class(uid, user_email)
     );
   END IF;
 
@@ -435,6 +439,7 @@ BEGIN
     'role', coalesce(live, 'unset'),
     'membership_level', membership ->> 'level',
     'membership_status', membership ->> 'status',
+    'discount_class', public.bootstrap_os_discount_class(uid, user_email),
     'note', 'Companies this login can open. A company may have several ideas; each idea is its own 0-1 board.'
   );
 END;

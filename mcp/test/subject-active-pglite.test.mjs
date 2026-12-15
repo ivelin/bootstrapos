@@ -715,6 +715,64 @@ describe("subject active guard (PGlite, never prod)", { concurrency: false }, ()
       await scratch.close();
     }
   });
+
+  it("all migrations in order keep discount_class and search_path '' on my_labels, and rollback restores them", async () => {
+    const scratch = new PGlite();
+    const uninvited = "22222222-2222-4222-8222-222222222222";
+    try {
+      await applyMigrations(scratch);
+
+      const upDef = (
+        await scratch.query("SELECT pg_get_functiondef('public.bootstrap_mcp_my_labels()'::regprocedure) AS def")
+      ).rows[0].def;
+      assert.match(upDef, /SET search_path TO ''/i);
+
+      await scratch.query(
+        `INSERT INTO auth.users (id, email, email_confirmed_at)
+         VALUES ($1, 'active-discount@example.test', now()),
+                ($2, 'uninvited@example.test', now())`,
+        [LIVE, uninvited],
+      );
+      await scratch.query(
+        `INSERT INTO public.bootstrap_mcp_mentees (email, auth_user_id)
+         VALUES ('active-discount@example.test', $1)`,
+        [LIVE],
+      );
+
+      await setJwt(scratch, LIVE, "active-discount@example.test");
+      const invitedUp = (await scratch.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+      assert.equal(invitedUp.authenticated, true);
+      assert.equal(invitedUp.discount_class, "bootstrap");
+
+      await setJwt(scratch, uninvited, "uninvited@example.test");
+      const uninvitedUp = (await scratch.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+      assert.equal(uninvitedUp.authenticated, false);
+      assert.equal(uninvitedUp.reason, "not_invited");
+      assert.equal(uninvitedUp.discount_class, "none");
+
+      await scratch.exec(fs.readFileSync(rollbackPath, "utf8"));
+
+      const downDef = (
+        await scratch.query("SELECT pg_get_functiondef('public.bootstrap_mcp_my_labels()'::regprocedure) AS def")
+      ).rows[0].def;
+      assert.match(downDef, /SET search_path TO ''/i);
+      assert.match(downDef, /discount_class/);
+      assert.equal(downDef.includes("current_subject_active"), false);
+
+      await setJwt(scratch, LIVE, "active-discount@example.test");
+      const invitedDown = (await scratch.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+      assert.equal(invitedDown.authenticated, true);
+      assert.equal(invitedDown.discount_class, "bootstrap");
+
+      await setJwt(scratch, uninvited, "uninvited@example.test");
+      const uninvitedDown = (await scratch.query("SELECT public.bootstrap_mcp_my_labels() AS body")).rows[0].body;
+      assert.equal(uninvitedDown.authenticated, false);
+      assert.equal(uninvitedDown.reason, "not_invited");
+      assert.equal(uninvitedDown.discount_class, "none");
+    } finally {
+      await scratch.close();
+    }
+  });
 });
 
 describe("fail-open catch returns 401", () => {
