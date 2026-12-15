@@ -2,7 +2,8 @@
 -- Not part of the forward stream. Idempotent: a second run writes the same priors.
 -- The backup rows stay, so a later forward run does not replace the original capture.
 -- search_path is pinned. No GRANT to anon. RLS on ideas is unchanged.
--- session_replication_role = replica skips the idea audit trigger for this transaction.
+-- ideas_audit_write is disabled only for this write, then enabled again
+-- in the same transaction, including when the write errors.
 
 CREATE OR REPLACE FUNCTION bootstrap_os.restore_bottleneck_copies(p_slugs text[])
 RETURNS integer
@@ -22,6 +23,13 @@ DECLARE
   new_arr jsonb;
   touched integer := 0;
 BEGIN
+  -- subject_active_guard
+  IF auth.uid() IS NOT NULL THEN
+    IF NOT bootstrap_os.current_subject_active() THEN
+      RAISE EXCEPTION 'not_authorized' USING ERRCODE = '28000';
+    END IF;
+  END IF;
+
   IF p_slugs IS NULL OR cardinality(p_slugs) = 0 THEN
     RETURN 0;
   END IF;
@@ -29,7 +37,8 @@ BEGIN
     RETURN 0;
   END IF;
 
-  PERFORM set_config('session_replication_role', 'replica', true);
+  BEGIN
+  ALTER TABLE bootstrap_os.ideas DISABLE TRIGGER ideas_audit_write;
 
   FOR idea IN
     SELECT ideas.id, ideas.scoreboard
@@ -77,7 +86,13 @@ BEGIN
     END IF;
   END LOOP;
 
-  PERFORM set_config('session_replication_role', 'origin', true);
+  ALTER TABLE bootstrap_os.ideas ENABLE TRIGGER ideas_audit_write;
+  EXCEPTION
+    WHEN OTHERS THEN
+      ALTER TABLE bootstrap_os.ideas ENABLE TRIGGER ideas_audit_write;
+      RAISE;
+  END;
+
   RETURN touched;
 END;
 $fn$;

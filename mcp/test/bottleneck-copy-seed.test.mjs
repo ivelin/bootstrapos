@@ -31,6 +31,26 @@ function legacyCard() {
   });
 }
 
+describe("bottleneck-copy SQL", () => {
+  it("does not set session_replication_role and guards a present subject", () => {
+    const migration = fs.readFileSync(
+      path.join(REPO_ROOT, "mcp/supabase/migrations/20261201_bootstrap_os_blank_bottleneck_copies.sql"),
+      "utf8",
+    );
+    const rollback = fs.readFileSync(
+      path.join(REPO_ROOT, "mcp/supabase/rollbacks/20261201_bootstrap_os_blank_bottleneck_copies.sql"),
+      "utf8",
+    );
+    for (const sql of [migration, rollback]) {
+      assert.equal(sql.includes("session_replication_role"), false);
+      assert.match(sql, /DISABLE TRIGGER ideas_audit_write/);
+      assert.match(sql, /ENABLE TRIGGER ideas_audit_write/);
+      assert.match(sql, /-- subject_active_guard/);
+      assert.match(sql, /bootstrap_os\.current_subject_active\(\)/);
+    }
+  });
+});
+
 describe("bottleneck-only card seed", () => {
   it("leaves the kill line and the next step blank and shows both prompts", () => {
     const rows = initiativesFromLegacy({ constraint_this_week: BOTTLENECK });

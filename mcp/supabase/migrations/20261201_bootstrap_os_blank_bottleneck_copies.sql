@@ -4,8 +4,12 @@
 -- Prior values are captured in bootstrap_os.bottleneck_copy_reseed_backup
 -- before the first blank. A second run is a no-op.
 -- search_path is pinned. No GRANT to anon. RLS on ideas is unchanged.
--- The audit trigger would require an actor and notify subscribers, so the
--- write runs with session_replication_role = replica (this transaction only).
+-- ideas_audit_write calls require_actor() and enqueues a board notification.
+-- The table owner disables that trigger for the write, then enables it again
+-- in the same transaction, including when the write errors. No superuser GUC.
+-- ideas_keep_breaker_state stays enabled. It returns NEW unchanged when
+-- current_user owns public.bootstrap_os_check_breakers, and this UPDATE
+-- does not touch breaker_state or shape_up_nudges.
 -- Do not apply from a PR cloud agent. Do not migrate or live-probe production.
 
 CREATE TABLE IF NOT EXISTS bootstrap_os.bottleneck_copy_reseed_backup (
@@ -47,11 +51,19 @@ DECLARE
   init_id text;
   touched integer := 0;
 BEGIN
+  -- subject_active_guard
+  IF auth.uid() IS NOT NULL THEN
+    IF NOT bootstrap_os.current_subject_active() THEN
+      RAISE EXCEPTION 'not_authorized' USING ERRCODE = '28000';
+    END IF;
+  END IF;
+
   IF p_slugs IS NULL OR cardinality(p_slugs) = 0 THEN
     RETURN 0;
   END IF;
 
-  PERFORM set_config('session_replication_role', 'replica', true);
+  BEGIN
+  ALTER TABLE bootstrap_os.ideas DISABLE TRIGGER ideas_audit_write;
 
   FOR idea IN
     SELECT ideas.id, ideas.scoreboard, companies.slug
@@ -121,7 +133,13 @@ BEGIN
     END IF;
   END LOOP;
 
-  PERFORM set_config('session_replication_role', 'origin', true);
+  ALTER TABLE bootstrap_os.ideas ENABLE TRIGGER ideas_audit_write;
+  EXCEPTION
+    WHEN OTHERS THEN
+      ALTER TABLE bootstrap_os.ideas ENABLE TRIGGER ideas_audit_write;
+      RAISE;
+  END;
+
   RETURN touched;
 END;
 $fn$;
