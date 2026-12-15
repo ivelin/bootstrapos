@@ -63,6 +63,18 @@ function bet(slug) {
   return board(slug).initiatives.find((row) => row.id === "bet");
 }
 
+function auditTriggerState() {
+  return psql(`
+    SELECT t.tgenabled
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'bootstrap_os'
+      AND c.relname = 'ideas'
+      AND t.tgname = 'ideas_audit_write';
+  `).trim();
+}
+
 function insertBoard(slug, scoreboard) {
   const json = JSON.stringify(scoreboard).replace(/'/g, "''");
   psql(`
@@ -195,6 +207,7 @@ describe("PostgreSQL 16 bottleneck-copy re-seed", { concurrency: false }, () => 
     assert.equal(first, "3");
     const auditsAfter = psql(`SELECT count(*) FROM bootstrap_os.audit_events;`).trim();
     assert.equal(auditsAfter, auditsBefore);
+    assert.equal(auditTriggerState(), "O");
 
     const alphaBet = bet("fixture-copy");
     assert.equal(alphaBet.premise, copied);
@@ -253,6 +266,7 @@ describe("PostgreSQL 16 bottleneck-copy re-seed", { concurrency: false }, () => 
       SELECT bootstrap_os.restore_bottleneck_copies(ARRAY['fixture-copy', 'fixture-keep', 'fixture-partial', 'fixture-untouched', 'fixture-split']::text[]);
     `).trim();
     assert.equal(restored, "3");
+    assert.equal(auditTriggerState(), "O");
     assert.equal(bet("fixture-copy").killLine, copied);
     assert.equal(bet("fixture-copy").next, copied);
     assert.equal(bet("fixture-copy").premise, copied);
@@ -323,5 +337,34 @@ describe("PostgreSQL 16 bottleneck-copy re-seed", { concurrency: false }, () => 
     `).trim();
     assert.match(pathPinned, /^false\|/);
     assert.match(pathPinned, /search_path=bootstrap_os, pg_catalog/);
+  });
+
+  it("re-enables ideas_audit_write when the write errors", () => {
+    const copied = "operators who already pay";
+    insertBoard("fixture-boom", customer(copied, copied, copied));
+    psql(`
+      CREATE OR REPLACE FUNCTION bootstrap_os.fail_reseed_write()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $body$
+      BEGIN
+        RAISE EXCEPTION 'reseed forced error';
+      END;
+      $body$;
+      CREATE TRIGGER fail_reseed_write
+        BEFORE UPDATE ON bootstrap_os.ideas
+        FOR EACH ROW
+        EXECUTE FUNCTION bootstrap_os.fail_reseed_write();
+    `);
+    let caught = null;
+    try {
+      psql(`SELECT bootstrap_os.blank_bottleneck_copies(ARRAY['fixture-boom']::text[]);`);
+    } catch (err) {
+      caught = `${err.message}\n${err.stderr || ""}`;
+    }
+    assert.ok(caught, "blank_bottleneck_copies swallowed the forced error");
+    assert.match(caught, /reseed forced error/);
+    assert.equal(auditTriggerState(), "O");
+    psql(`DROP TRIGGER fail_reseed_write ON bootstrap_os.ideas;`);
   });
 });
