@@ -1253,6 +1253,16 @@ else
   not_ok "plugin README and COVERAGE must name the do-not-automate visitor matrix"
 fi
 
+# --- z0) OS_VERSION single source of truth ---
+os_version=$(sed -n 's/^\*\*Version:\*\*[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' company-os/operating-system.md | head -n 1)
+if [ -n "$os_version" ] \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
+  && ! grep -qE 'export const OS_VERSION = "[0-9]+\.[0-9]+\.[0-9]+"' mcp/src/constants.ts; then
+  ok "OS_VERSION is derived from company-os/operating-system.md (**Version:** $os_version)"
+else
+  not_ok "OS_VERSION must be derived from company-os/operating-system.md **Version:** header, not hardcoded"
+fi
+
 # --- z) OS 2.8.12: founder checkpoints (QC / Bind / Clock / Alpha) ---
 # Additive pack. Optional until useful. Absent = 2.8.9 behavior.
 # Not Day 0 homework. No tenth phase. No third clock. No schema bump.
@@ -1268,7 +1278,7 @@ if grep -q '### Founder checkpoints (when human judgment is the work)' company-o
   && grep -q 'founder checkpoint, not a new clock' company-os/first-hour.md \
   && grep -q 'Checkpoint kind' templates/traces/decisions/TEMPLATE.md \
   && grep -q 'If Alpha' templates/traces/decisions/TEMPLATE.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts; then
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts; then
   ok "OS 2.8.12 founder-checkpoints pack is pinned"
 else
   not_ok "2.8.12 founder-checkpoints strings must exist in OS, runtime, pins, and tests"
@@ -1330,7 +1340,7 @@ if grep -q '### House rule: unpaid weeks cannot promote' company-os/operating-sy
   && grep -q 'house-rule-unpaid-weeks-cannot-promote' company-os/ai-instructions.md \
   && grep -q 'unpaid-weeks-2.8.13' mcp/src/house-rules.ts \
   && grep -q 'house-rule-unpaid-weeks-cannot-promote' mcp/src/house-rules.ts \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q '2.8.12' company-os/operating-system.md; then
   ok "OS 2.8.13 unpaid-weeks house-rule section has full rule, table, and card strings"
 else
@@ -1436,7 +1446,7 @@ if grep -q '| 2.8.15 |' company-os/operating-system.md \
   && grep -q '3–6' company-os/operating-system.md \
   && grep -q 'v2.8.19' company-os/ai-instructions.md \
   && grep -q 'Honor OS 2.8.19' AGENTS.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q '2.8.19' company-os/live-runtime.md \
   && grep -q '2.8.19' company-os/ready-for-human-eyes.md \
   && grep -q 'spokenJourneyOf' mcp/src/clock-map.ts \
@@ -1476,8 +1486,8 @@ if [ -s company-os/clock-examples.md ] \
   && ! grep -q 'Ask / Make / Check / Hear' company-os/clock-examples.md \
   && grep -q '"clock-examples"' mcp/src/constants.ts \
   && grep -q 'clock-examples": "company-os/clock-examples.md"' mcp/src/constants.ts \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
   && grep -q '| 2.8.16 |' company-os/operating-system.md \
   && grep -q '| 2.8.15 |' company-os/operating-system.md \
   && grep -q '| 2.8.14 |' company-os/operating-system.md \
@@ -1511,7 +1521,7 @@ fi
 # Founder gates journey only. loopStage mutations rejected. No schema bump.
 # Keep 2.8.16 clock-examples teaching + 2.8.15 clocks + 2.8.14 Decision methods.
 if grep -q '| 2.8.17 |' company-os/operating-system.md \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
   && grep -q 'quality bar on the week' company-os/operating-system.md \
   && grep -q 'not a stored week verb' company-os/operating-system.md \
   && grep -q 'never invented as `loopStage` 7' company-os/operating-system.md \
@@ -1524,7 +1534,7 @@ if grep -q '| 2.8.17 |' company-os/operating-system.md \
   && grep -q 'Write back missing' company-os/first-hour.md \
   && grep -q 'Honor OS 2.8.19' AGENTS.md \
   && grep -q 'reject `loopStage` mutations' AGENTS.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q 'loopStage mutations are rejected' mcp/src/loop-freeze.ts \
   && grep -q 'spoken Ask/Do/Write back are not card fields' mcp/src/loop-freeze.ts \
   && grep -q 'Quality bar this week (not a card)' templates/applied-here.md \
@@ -1552,14 +1562,14 @@ fi
 # Primary + supporting + engagements. Exile rejected. No schema bump.
 # Keep 2.8.17 implicit loop + 2.8.16 clock-examples + 2.8.15 clocks.
 if grep -q '| 2.8.18 |' company-os/operating-system.md \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
   && grep -q '### House rule: one founder control plane' company-os/operating-system.md \
   && grep -q 'Exile' company-os/operating-system.md \
   && grep -q 'NDA is not Try' company-os/operating-system.md \
   && grep -q 'house-rule-one-founder-control-plane' company-os/ai-instructions.md \
   && grep -q 'house-rule-one-founder-control-plane' company-os/first-hour.md \
   && grep -q 'Honor OS 2.8.19' AGENTS.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q 'one-control-plane-2.8.18' mcp/src/house-rules.ts \
   && grep -q 'CONTROL_PLANE_ORDER' mcp/src/control-plane.ts \
   && grep -q 'supportingMayPromote' mcp/src/house-rules.ts \
@@ -1585,13 +1595,13 @@ fi
 # --- z8) OS 2.8.19: initiative report card (PR0) ---
 # Card + initiatives[]. Dual-read old fields. No schema bump. Mapping cannot Advance.
 if grep -q '| 2.8.19 |' company-os/operating-system.md \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
   && grep -q '### Initiative report card' company-os/operating-system.md \
   && grep -q 'customer_check' company-os/operating-system.md \
   && grep -q 'initiative-report-card' company-os/ai-instructions.md \
   && grep -q 'initiative-report-card' company-os/first-hour.md \
   && grep -q 'Honor OS 2.8.19' AGENTS.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q 'initiative-report-card-2.8.19' mcp/src/house-rules.ts \
   && grep -q 'initiativeMappingMayAdvance' mcp/src/house-rules.ts \
   && grep -q '| Work | State | When | Who |' templates/company/state/where-are-we.py \
@@ -1636,8 +1646,8 @@ if grep -q '| 2.8.20 |' company-os/operating-system.md \
   && ! grep -q 'Spoken card' company-os/first-hour.md \
   && ! grep -q 'Also moving (not the bottleneck)' company-os/first-hour.md \
   && grep -q 'Leave week labels off the page until they ask' company-os/first-hour.md \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q 'spoken-card-2.8.20' mcp/src/house-rules.ts \
   && grep -q 'Leave week labels off the page until they ask' mcp/src/house-rules.ts \
   && ! grep -q 'Spoken card' mcp/src/house-rules.ts \
@@ -1670,8 +1680,8 @@ fi
 # --- z10) OS 2.8.21: spoken label customer bet (enum stays customer_check) ---
 # Additive note on 2.8.19. No version header bump. No schema bump. No enum rename.
 if grep -q '| 2.8.21 |' company-os/operating-system.md \
-  && grep -Fq '**Version:** 2.8.19' company-os/operating-system.md \
-  && grep -q 'OS_VERSION = "2.8.19"' mcp/src/constants.ts \
+  && [ -n "$os_version" ] && grep -Fq "**Version:** $os_version" company-os/operating-system.md \
+  && grep -q 'export const OS_VERSION = loadOsVersion()' mcp/src/constants.ts \
   && grep -q 'customer bets with nested engagements' company-os/operating-system.md \
   && grep -q '| Work | State | When | Who |' mcp/src/initiative-card.ts \
   && grep -q '| Work | State | When | Who |' templates/company/state/where-are-we.py \

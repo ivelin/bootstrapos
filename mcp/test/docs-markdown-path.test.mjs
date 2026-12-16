@@ -80,7 +80,7 @@ describe("markdown install path (zero MCP required)", () => {
       assert.match(firstHour, /Eyeballs aren't buyers/);
       assert.match(firstHour, /house-rule-marketing-volume-cannot-promote/);
       const os = readOsDoc("operating-system");
-      assert.match(os, /2\.8\.9/);
+      assert.match(os, /\| 2\.8\.9 \|/);
       assert.match(os, /### House rule: marketing volume cannot promote/);
       assert.match(os, /### House rule: a security program cannot promote/);
       assert.match(os, /### House rule: there is no optimal price until people have paid and stayed/);

@@ -1,6 +1,38 @@
-/** Portable journey + loop labels (aligned to company-os v2.8.19). */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const OS_VERSION = "2.8.19";
+/** Portable journey + loop labels (aligned to company-os/operating-system.md). */
+
+const OS_VERSION_HEADER_RE = /^\*\*Version:\*\*\s+(\d+\.\d+\.\d+)\b/m;
+
+export function parseOsVersionFromDoc(markdown: string): string {
+  const match = markdown.match(OS_VERSION_HEADER_RE);
+  if (!match) {
+    throw new Error(
+      "Could not find **Version:** X.Y.Z header in company-os/operating-system.md",
+    );
+  }
+  return match[1];
+}
+
+function loadOsVersion(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "..", "..", "company-os", "operating-system.md"),
+    ...(process.env.BOOTSTRAP_OS_ROOT
+      ? [path.resolve(process.env.BOOTSTRAP_OS_ROOT, "company-os", "operating-system.md")]
+      : []),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return parseOsVersionFromDoc(fs.readFileSync(candidate, "utf8"));
+    }
+  }
+  return "unknown";
+}
+
+export const OS_VERSION = loadOsVersion();
 export const MCP_VERSION = "0.3.5";
 
 /** Published constitution. Hosted read adapter fetches from here; do not embed copies. */
