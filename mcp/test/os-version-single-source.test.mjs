@@ -1,6 +1,7 @@
 /**
  * Single source of truth for OS_VERSION: company-os/operating-system.md (**Version:** header).
- * Rejects hand-synced 2.8.N version literals in mcp/src, mcp/test, and tests/test_day0.sh
+ * Rejects hand-synced OS version literals (2.x.y, current major.x.y, or any x.y.z assigned to
+ * OS_VERSION / asserted against OS_VERSION / **Version:**) in mcp/src, mcp/test, and tests/test_day0.sh
  * outside version-history table checks, permanent house-rule pin IDs, and historical titles.
  */
 import { describe, it } from "node:test";
@@ -16,8 +17,14 @@ const MCP_TEST_DIR = path.join(REPO_ROOT, "mcp", "test");
 const DAY0_TEST_PATH = path.join(REPO_ROOT, "tests", "test_day0.sh");
 const SELF_FILE = path.basename(new URL(import.meta.url).pathname);
 
-const VERSION_LITERAL_RE = /2\\?\.8\\?\.\d+/g;
 const DOC_HEADER_RE = /^\*\*Version:\*\*\s+(\d+\.\d+\.\d+)\b/m;
+const CURRENT_MAJOR = OS_VERSION.split(".")[0];
+const OS_MAJOR_PATTERN = CURRENT_MAJOR && /^\d+$/.test(CURRENT_MAJOR) && CURRENT_MAJOR !== "2"
+  ? `(?:2|${CURRENT_MAJOR})`
+  : "2";
+const VERSION_LITERAL_RE = new RegExp(`\\b${OS_MAJOR_PATTERN}\\\\?\\.\\d+\\\\?\\.\\d+\\b`, "g");
+const EXPLICIT_OS_VERSION_LITERAL_RE =
+  /(?:\bOS_VERSION\s*=\s*["']\d+\.\d+\.\d+["']|\b(?:OS_VERSION|info\.osVersion)\s*,\s*["']\d+\.\d+\.\d+["']|\\?\*\*Version:\\?\*\*\s+\d+\\?\.\d+\\?\.\d+)/;
 
 function walkFiles(dir, exts) {
   const out = [];
@@ -56,7 +63,7 @@ function isAllowedHistoricalMatch(line, matchStart, matchText) {
   }
 
   // 3. Historical feature title in describe("OS 2.8.N ...")
-  if (/^\s*describe\(\s*["'`]OS 2\.8\.\d+\b/.test(line)) {
+  if (/^\s*describe\(\s*["'`]OS \d+\.\d+\.\d+\b/.test(line)) {
     return true;
   }
 
@@ -83,6 +90,10 @@ function findViolationsInCodeFiles(files) {
       const line = lines[i];
       const trimmed = line.trim();
       if (isCommentLine(trimmed)) continue;
+      if (EXPLICIT_OS_VERSION_LITERAL_RE.test(line)) {
+        violations.push(`${rel}:${i + 1}: ${trimmed}`);
+        continue;
+      }
       VERSION_LITERAL_RE.lastIndex = 0;
       let m;
       while ((m = VERSION_LITERAL_RE.exec(line)) !== null) {
@@ -105,8 +116,8 @@ function findViolationsInDay0() {
     const trimmed = line.trim();
     if (trimmed.startsWith("#")) continue;
     if (
-      /OS_VERSION\s*=\s*"2\.8\.\d+"/.test(line) ||
-      /\*\*Version:\*\*\s+2\.8\.\d+/.test(line)
+      /OS_VERSION\s*=\s*"\d+\.\d+\.\d+"/.test(line) ||
+      /\*\*Version:\*\*\s+\d+\.\d+\.\d+/.test(line)
     ) {
       violations.push(`${rel}:${i + 1}: ${trimmed}`);
     }
@@ -127,7 +138,7 @@ describe("OS_VERSION single source of truth", () => {
     );
   });
 
-  it("forbids hand-synced 2.8.N literals in mcp/src and mcp/test outside version-history and pin IDs", () => {
+  it("forbids hand-synced OS version literals in mcp/src, mcp/test, and tests/test_day0.sh outside version-history and pin IDs", () => {
     const files = [
       ...walkFiles(MCP_SRC_DIR, [".ts"]),
       ...walkFiles(MCP_TEST_DIR, [".mjs", ".js", ".ts"]),
