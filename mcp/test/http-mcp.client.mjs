@@ -12,6 +12,7 @@ import {
   HOSTED_GATED_JOURNEY_TOOL_NAMES,
   HOSTED_GATED_TOOL_NAMES,
   HOSTED_READ_TOOL_NAMES,
+  OS_VERSION,
 } from "../dist/constants.js";
 import { startHostedReadServer } from "../dist/http.js";
 import { WWW_AUTHENTICATE_CHALLENGE } from "../dist/oauth.js";
@@ -26,7 +27,7 @@ const WRITE_TOOLS = [
 
 const FIXTURE_DOCS = {
   "company-os/operating-system.md":
-    "# Fixture OS\nHouse rule pins live on GitHub. Version 2.8.7.\n",
+    `# Fixture OS\nHouse rule pins live on GitHub. Version ${OS_VERSION}.\n`,
   "company-os/live-runtime.md": "# Fixture live runtime\n",
   "company-os/ready-for-human-eyes.md": "# Fixture human eyes\n",
   "company-os/ai-instructions.md": "# Fixture AI instructions\nHard rules live in the published OS.\n",

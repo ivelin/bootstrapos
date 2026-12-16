@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { OS_VERSION } from "../dist/constants.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_ROOT = path.resolve(__dirname, "..");
@@ -102,7 +103,7 @@ async function main() {
     const support = await call(client, "bootstrap_support");
     assert.equal(support.email, "bootstrap@pirin.ai");
     assert.match(String(support.routed), /human-routed/i);
-    assert.equal(info.osVersion, "2.8.19");
+    assert.equal(info.osVersion, OS_VERSION);
     assert.ok(info.commit === null || typeof info.commit === "string");
     assert.equal(path.resolve(info.paths.dataRoot), path.resolve(dataRoot));
     assert.doesNotMatch(JSON.stringify(info), /not mentee-ready/i);

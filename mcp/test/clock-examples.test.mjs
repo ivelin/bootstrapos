@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { DOC_FILES, DOC_KEYS, OS_VERSION } from "../dist/constants.js";
+import { DOC_FILES, DOC_KEYS, OS_VERSION, parseOsVersionFromDoc } from "../dist/constants.js";
 import { listOsDocs, readOsDoc } from "../dist/docs.js";
 import { REPO_ROOT } from "./helpers.mjs";
 
@@ -23,7 +23,7 @@ function liveCompanyNeedles() {
 
 describe("OS 2.8.16 clock-examples (teaching 5×3)", () => {
   it("is indexed as a process doc, not a company", () => {
-    assert.equal(OS_VERSION, "2.8.19");
+    assert.equal(OS_VERSION, parseOsVersionFromDoc(fs.readFileSync(OS, "utf8")));
     assert.ok(DOC_KEYS.includes("clock-examples"));
     assert.equal(DOC_FILES["clock-examples"], "company-os/clock-examples.md");
     const listed = listOsDocs();
@@ -81,7 +81,7 @@ describe("OS 2.8.16 clock-examples (teaching 5×3)", () => {
     assert.match(os, /\| 2\.8\.14 \|/);
     assert.match(os, /\| 2\.8\.15 \|/);
     assert.match(os, /\| 2\.8\.16 \|/);
-    assert.match(os, /\*\*Version:\*\* 2\.8\.19/);
+    assert.equal(parseOsVersionFromDoc(os), OS_VERSION);
     assert.match(os, /\| 2\.8\.17 \|/);
     assert.match(ai, /clock-examples\.md/);
     assert.match(ai, /Do not copy those scenes onto my board/);

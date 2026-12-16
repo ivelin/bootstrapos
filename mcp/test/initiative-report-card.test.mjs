@@ -19,7 +19,7 @@ import {
   isConcatenatedClockOperatingLead,
   normalizeInitiatives,
 } from "../dist/initiative-card.js";
-import { OS_VERSION } from "../dist/constants.js";
+import { OS_VERSION, parseOsVersionFromDoc } from "../dist/constants.js";
 import { HOUSE_RULE_LINES, HOUSE_RULE_PINS, initiativeMappingMayAdvance } from "../dist/house-rules.js";
 import { HOSTED_MCP_INSTRUCTIONS, TOOL_GET_JOURNEY } from "../dist/hosted-copy.js";
 import { REPO_ROOT } from "./helpers.mjs";
@@ -101,7 +101,7 @@ function alphaStore(scoreboard = defaultScoreboard()) {
 
 describe("OS 2.8.19 initiative report card", () => {
   it("pins pack version and mapping cannot Advance", () => {
-    assert.equal(OS_VERSION, "2.8.19");
+    assert.match(OS_VERSION, /^\d+\.\d+\.\d+$/);
     assert.equal(initiativeMappingMayAdvance(), false);
     assert.equal(isConcatenatedClockOperatingLead(CONCAT_LEAD.premise), true);
     assert.equal(isConcatenatedClockOperatingLead(PRODUCT_CHECK.premise), false);
@@ -289,7 +289,7 @@ describe("OS 2.8.19 initiative report card", () => {
     assert.doesNotMatch(os, /Spoken card|Also moving \(not the bottleneck\)|show clocks|Clocks are storage|Bet \/ Filter \/ Ground \/ Build \/ Try/);
     assert.match(os, /Payload lead is spoken/);
     assert.match(os, /\| 2\.8\.20 \|/);
-    assert.match(os, /\*\*Version:\*\* 2\.8\.19/);
+    assert.equal(parseOsVersionFromDoc(os), OS_VERSION);
     assert.doesNotMatch(os, /card-v1/);
 
     const lines = HOUSE_RULE_LINES.join("\n");
@@ -329,7 +329,7 @@ describe("OS 2.8.19 initiative report card", () => {
     assert.match(pinsSkill, /Work \| State \| When \| Who/);
     assert.doesNotMatch(pinsSkill, /Spoken card/);
 
-    assert.equal(OS_VERSION, "2.8.19");
+    assert.equal(OS_VERSION, parseOsVersionFromDoc(os));
     assert.equal(initiativeMappingMayAdvance(), false);
   });
 
