@@ -99,7 +99,7 @@ Call `invite_member` to invite an email onto a bet board you can open. They `acc
 
 Not another Day 0 checkbox. This hour stays thesis, ≥3 groups, one snapshot.
 
-After First Hour, the constitution stays on GitHub and [install-os](https://pirin.ai/install-os). Free Path 1 does not use a hosted MCP connector. The hosted connector uses sign-in. The hosted invite-only connector is how a founder reaches a bet board. Free GitHub docs are an alternative. Pirin-supported bet boards are `https://mcp.bootstrap.pirin.ai/mcp` ([hosted identity](https://github.com/ivelin/bootstrapos/blob/main/mcp/docs/HOSTED_IDENTITY.md)). Call `invite_member`, then `accept_invite` only with the invited email. Each bet board stays isolated. A super admin calls `create_company`, then `create_idea`, for a real company. A starter bet board is not that company. Do not keep that company on a local install.
+After First Hour, the constitution stays on GitHub and [install-os](https://pirin.ai/install-os). Free Path 1 does not use a hosted MCP connector. The hosted connector uses sign-in. The hosted invite-only connector is how a founder reaches a bet board. Free GitHub docs are an alternative. Pirin-supported bet boards are `https://mcp.bootstrap.pirin.ai/mcp` ([hosted identity](https://github.com/ivelin/bootstrapos/blob/main/mcp/docs/HOSTED_IDENTITY.md)). Call `invite_member`, then `accept_invite` only with the invited email. Each bet board stays isolated. A confirmed account (up to 3) or super_admin calls `create_company`, then `create_idea`, for a real company. A starter bet board is not that company. Do not keep that company on a local install.
 
 Do **not** upload mentee work to Ivelin's GitHub.
 
