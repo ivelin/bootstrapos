@@ -5,6 +5,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { hostedProdIdentityAllowed } from "./identity.js";
+import {
+  clearRememberedArchivedSlugs,
+  rememberArchivedSlug,
+  rememberedArchivedSlugs,
+} from "./company-archive.js";
 import { HOSTED_DAILY_CAPS, hostedActorKey, refusalMessage } from "./hosted-caps.js";
 import { memoryRateLimiter, type RateLimiter } from "./rate-limit.js";
 
@@ -87,6 +92,18 @@ export interface CompanyAdminStore {
   createCompanySelfServe(actorEmail: string, name: string): Promise<AdminResult>;
   grantSuperAdmin(actorEmail: string, email: string): Promise<AdminResult>;
   revokeSuperAdmin(actorEmail: string, email: string): Promise<AdminResult>;
+  archiveCompany(actorEmail: string, slug: string): Promise<AdminResult>;
+  unarchiveCompany(actorEmail: string, slug: string): Promise<AdminResult>;
+  archivedSlugs(): Promise<string[]>;
+  labelsIncludingArchived?(actorEmail: string): Promise<string[]>;
+}
+
+export function memoryArchivedSlugs(): Set<string> {
+  return rememberedArchivedSlugs();
+}
+
+export function resetMemoryArchivedSlugs(): void {
+  clearRememberedArchivedSlugs();
 }
 
 type RoleRow = {
@@ -96,7 +113,7 @@ type RoleRow = {
 };
 
 type AuditRow = {
-  op: "create_company" | "grant_super_admin" | "revoke_super_admin";
+  op: "create_company" | "grant_super_admin" | "revoke_super_admin" | "archive_company" | "unarchive_company";
   actorEmail: string;
   targetEmail?: string;
   slug?: string;
@@ -111,7 +128,10 @@ function closed(): AdminResult {
 
 export class MemoryCompanyAdminStore implements CompanyAdminStore {
   readonly labels = new Map<string, Set<string>>();
-  readonly companies = new Map<string, { displayName: string | null; createdBy: string }>();
+  readonly companies = new Map<
+    string,
+    { displayName: string | null; createdBy: string; archivedAt: string | null; archivedBy: string | null }
+  >();
   readonly selfServe: Array<{ actor: string; slug: string; companyId: string }> = [];
   readonly roles: RoleRow[] = [];
   readonly audit: AuditRow[] = [];
@@ -171,7 +191,7 @@ export class MemoryCompanyAdminStore implements CompanyAdminStore {
       return refused;
     }
     const displayName = input.displayName?.trim() ? input.displayName.trim() : null;
-    this.companies.set(slug, { displayName, createdBy: actor });
+    this.companies.set(slug, { displayName, createdBy: actor, archivedAt: null, archivedBy: null });
     const held = this.labels.get(actor) ?? new Set<string>();
     held.add(slug);
     this.labels.set(actor, held);
@@ -196,7 +216,7 @@ export class MemoryCompanyAdminStore implements CompanyAdminStore {
     }
     const companyId = randomUUID();
     this.selfServe.push({ actor, slug, companyId });
-    this.companies.set(slug, { displayName: slug, createdBy: actor });
+    this.companies.set(slug, { displayName: slug, createdBy: actor, archivedAt: null, archivedBy: null });
     const held = this.labels.get(actor) ?? new Set<string>();
     held.add(slug);
     this.labels.set(actor, held);
@@ -246,6 +266,64 @@ export class MemoryCompanyAdminStore implements CompanyAdminStore {
       why: "revoke",
     });
     return { ok: true, email: target, role: "member" };
+  }
+
+  private ensureCompanyRow(slug: string): void {
+    if (!this.companies.has(slug)) {
+      this.companies.set(slug, {
+        displayName: slug,
+        createdBy: "unknown",
+        archivedAt: null,
+        archivedBy: null,
+      });
+    }
+  }
+
+  async archivedSlugs(): Promise<string[]> {
+    return [...this.companies.entries()]
+      .filter(([, row]) => row.archivedAt)
+      .map(([slug]) => slug)
+      .sort();
+  }
+
+  async labelsIncludingArchived(actorEmail: string): Promise<string[]> {
+    return [...(this.labels.get(actorEmail.toLowerCase()) ?? [])].sort();
+  }
+
+  async archiveCompany(actorEmail: string, slugRaw: string): Promise<AdminResult> {
+    const actor = actorEmail.toLowerCase();
+    if (this.liveRole(actor) !== "super_admin") return closed();
+    const slug = slugRaw.trim().toLowerCase();
+    if (!SLUG_RE.test(slug) && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) return closed();
+    const held = [...this.labels.values()].some((set) => set.has(slug)) || this.companies.has(slug);
+    if (!held) return closed();
+    this.ensureCompanyRow(slug);
+    const row = this.companies.get(slug)!;
+    if (!row.archivedAt) {
+      row.archivedAt = new Date().toISOString();
+      row.archivedBy = actor;
+      rememberArchivedSlug(slug, true);
+    }
+    this.audit.push({ op: "archive_company", actorEmail: actor, slug, why: "archive" });
+    return { ok: true, slug, role: "super_admin" };
+  }
+
+  async unarchiveCompany(actorEmail: string, slugRaw: string): Promise<AdminResult> {
+    const actor = actorEmail.toLowerCase();
+    if (this.liveRole(actor) !== "super_admin") return closed();
+    const slug = slugRaw.trim().toLowerCase();
+    if (!SLUG_RE.test(slug) && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) return closed();
+    const held = [...this.labels.values()].some((set) => set.has(slug)) || this.companies.has(slug);
+    if (!held) return closed();
+    this.ensureCompanyRow(slug);
+    const row = this.companies.get(slug)!;
+    if (row.archivedAt) {
+      row.archivedAt = null;
+      row.archivedBy = null;
+      rememberArchivedSlug(slug, false);
+    }
+    this.audit.push({ op: "unarchive_company", actorEmail: actor, slug, why: "unarchive" });
+    return { ok: true, slug, role: "super_admin" };
   }
 }
 
@@ -389,6 +467,18 @@ export class SupabaseCompanyAdminStore implements CompanyAdminStore {
   revokeSuperAdmin(_actorEmail: string, email: string): Promise<AdminResult> {
     return this.rpc("bootstrap_os_revoke_super_admin", { p_email: email });
   }
+
+  archiveCompany(_actorEmail: string, slug: string): Promise<AdminResult> {
+    return this.rpc("bootstrap_os_archive_company", { p_slug: slug });
+  }
+
+  unarchiveCompany(_actorEmail: string, slug: string): Promise<AdminResult> {
+    return this.rpc("bootstrap_os_unarchive_company", { p_slug: slug });
+  }
+
+  async archivedSlugs(): Promise<string[]> {
+    return [];
+  }
 }
 
 export function createCompanyAdminStore(accessToken?: string): CompanyAdminStore | null {
@@ -403,6 +493,7 @@ let testStore: CompanyAdminStore | null | undefined;
 
 export function setCompanyAdminStoreForTests(store: CompanyAdminStore | null | undefined): void {
   testStore = store;
+  if (store === undefined || store === null) resetMemoryArchivedSlugs();
 }
 
 export function resolveCompanyAdminStore(accessToken?: string): CompanyAdminStore | null {

@@ -72,6 +72,8 @@ Product code stays in its own repo. Point the agent at this connector once.
 |------|---------|
 | `bootstrap_whoami` | Who is signed in, which **companies** they can open, and `role` (`member`, `super_admin`, or `unset`). [`INVITE.md`](docs/INVITE.md). |
 | `create_company` | Super admin creates a company (membership only). Then `create_idea`. Duplicate slug is 409. Others get 403 with an empty body. |
+| `archive_company` | Super admin archives a board. Soft and restorable. Others get 403. |
+| `unarchive_company` | Super admin restores an archived board. Others get 403. |
 | `bootstrap_list_companies` | Same company list. (`bootstrap_list_company_labels` is a one-release alias.) |
 | `bootstrap_use_company` | This chat is about one company the user already belongs to. |
 | `invite_member` | Invite someone to a company you can open. Same email may join several companies. Email outbox for pirin-ai (`bootstrap@pirin.ai`; production sends). [`INVITE.md`](docs/INVITE.md). |

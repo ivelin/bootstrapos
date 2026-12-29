@@ -53,6 +53,8 @@ export const TOOL_SCOPE_TABLE: Readonly<Record<string, ToolScopeEntry>> = {
   invite_member: { kind: "authenticated" },
   accept_invite: { kind: "authenticated" },
   create_company: { kind: "authenticated" },
+  archive_company: { kind: "authenticated" },
+  unarchive_company: { kind: "authenticated" },
   create_starter_board: { kind: "authenticated" },
   submit_feedback: { kind: "authenticated" },
   list_feedback: { kind: "authenticated" },

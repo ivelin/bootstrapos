@@ -37,7 +37,12 @@ function store() {
     { email: "founder@example.test", role: "super_admin", labels: ["alpha", "bravo"] },
     { email: "other@example.test", role: "member", labels: ["secret-other"] },
   ]);
-  admin.companies.set("bravo", { displayName: CANARY, createdBy: "founder@example.test" });
+  admin.companies.set("bravo", {
+    displayName: CANARY,
+    createdBy: "founder@example.test",
+    archivedAt: null,
+    archivedBy: null,
+  });
   return admin;
 }
 

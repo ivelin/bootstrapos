@@ -19,6 +19,8 @@ export const MUTATING_TOOL_AUDIT = {
   invite_member: "invite.create",
   accept_invite: "invite.accept",
   create_company: "company.create",
+  archive_company: "company.archive",
+  unarchive_company: "company.unarchive",
   create_starter_board: "board.starter",
   submit_feedback: "feedback.submit",
   create_idea: "card.create",

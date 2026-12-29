@@ -26,6 +26,8 @@ import {
   publicAdminResult,
   resolveCompanyAdminStore,
 } from "./company-admin.js";
+import { isRememberedArchivedSlug } from "./company-archive.js";
+import { labelsIncludingArchived } from "./identity.js";
 import { parseJourneyQuery, resolveJourneyStore } from "./journey.js";
 import { loadOsDoc, loadOsDocList, resolveDocsBaseUrl, resolveDocsSource } from "./docs.js";
 import { getSop, listSops } from "./sops.js";
@@ -71,6 +73,8 @@ import {
   SUPPORT_HOWTO,
   TOOL_ACCEPT_INVITE,
   TOOL_CREATE_COMPANY,
+  TOOL_ARCHIVE_COMPANY,
+  TOOL_UNARCHIVE_COMPANY,
   TOOL_CREATE_STARTER,
   TOOL_GET_JOURNEY,
   TOOL_INVITE_MEMBER,
@@ -412,12 +416,20 @@ function registerReadTools(server: McpServer, surface: McpSurface, hosted?: Host
 }
 
 function registerGatedIdentityTools(server: McpServer, ctx: HostedRequestContext) {
-  const listCompaniesHeld = async () => {
+  const listCompaniesHeld = async (input?: { include_archived?: boolean }) => {
     const who = ctx.whoami;
     if (!who.authenticated) {
       return err(NOTE_NOT_SIGNED_IN);
     }
-    const payload = membershipPayload(who, ctx.sessionKey);
+    const includeArchived = input?.include_archived === true && who.role === "super_admin";
+    let labels = who.labels;
+    if (includeArchived) {
+      const extra = await labelsIncludingArchived(
+        ctx.accessToken ? `Bearer ${ctx.accessToken}` : null,
+      );
+      if (extra) labels = extra;
+    }
+    const payload = membershipPayload({ ...who, labels }, ctx.sessionKey);
     const starter = resolveStarterStore(ctx.accessToken);
     if (!starter) return text(payload);
     const companies: string[] = [];
@@ -452,12 +464,25 @@ function registerGatedIdentityTools(server: McpServer, ctx: HostedRequestContext
     });
   });
 
-  server.tool("bootstrap_list_companies", TOOL_LIST_COMPANIES, {}, READ_ONLY, listCompaniesHeld);
+  const includeArchivedArg = {
+    include_archived: z
+      .boolean()
+      .optional()
+      .describe("Super admin only. When true, archived boards are listed again."),
+  };
+
+  server.tool(
+    "bootstrap_list_companies",
+    TOOL_LIST_COMPANIES,
+    includeArchivedArg,
+    READ_ONLY,
+    listCompaniesHeld,
+  );
 
   server.tool(
     "bootstrap_list_company_labels",
     TOOL_LIST_COMPANY_LABELS_ALIAS,
-    {},
+    includeArchivedArg,
     READ_ONLY,
     listCompaniesHeld,
   );
@@ -487,7 +512,7 @@ function registerGatedIdentityTools(server: McpServer, ctx: HostedRequestContext
       }
       const chosen = choice.company;
       const held = new Set(who.labels);
-      if (!held.has(chosen)) {
+      if (!held.has(chosen) || isRememberedArchivedSlug(chosen)) {
         return err(
           `You don't have access to ${chosen}. You can open: ${[...who.labels].sort().join(", ") || "(none)"}.`,
         );
@@ -539,6 +564,37 @@ function registerGatedIdentityTools(server: McpServer, ctx: HostedRequestContext
         return err(e instanceof Error ? e.message : String(e));
       }
     },
+  );
+
+  const archiveTool = (restore: boolean) => async (input: { slug: string }) => {
+    if (!ctx.whoami.authenticated || !adminEmail()) return err(NOTE_NOT_SIGNED_IN);
+    if (ctx.whoami.role !== "super_admin") return text({ ok: false, status: 403 });
+    const store = adminStoreOf();
+    if (!store) return text(askAdminResult());
+    try {
+      const raw = restore
+        ? await store.unarchiveCompany(adminEmail()!, input.slug)
+        : await store.archiveCompany(adminEmail()!, input.slug);
+      const blocked = refusalMessage(raw);
+      if (blocked) return err(blocked);
+      return text(publicAdminResult(raw));
+    } catch (e) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  server.tool(
+    "archive_company",
+    TOOL_ARCHIVE_COMPANY,
+    { slug: z.string().describe("Company slug to archive.") },
+    archiveTool(false),
+  );
+
+  server.tool(
+    "unarchive_company",
+    TOOL_UNARCHIVE_COMPANY,
+    { slug: z.string().describe("Company slug to restore.") },
+    archiveTool(true),
   );
 
   server.registerTool(
@@ -1195,6 +1251,7 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
         .enum(["snapshot", "meeting_doc"])
         .optional()
         .describe("snapshot is always returned. meeting_doc is a generated view, not stored."),
+      include_archived: z.boolean().optional(),
     },
     READ_ONLY,
     async (input) => {
@@ -1208,6 +1265,11 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
       if (!picked.companySlug) {
         return err("Say which company, or call bootstrap_use_company first.");
       }
+      const includeArchived =
+        input.include_archived === true && ctx.whoami.role === "super_admin";
+      if (!includeArchived && isRememberedArchivedSlug(picked.companySlug)) {
+        return text({ ok: false, error: "not_found", message: "Board not found." });
+      }
       try {
         return text(
           withEmptyBet(
@@ -1215,6 +1277,7 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
               companySlug: picked.companySlug,
               ideaSlug: picked.ideaSlug,
               expandMeetingDoc: input.expand === "meeting_doc",
+              includeArchived,
             }),
           ),
         );
@@ -1232,6 +1295,7 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
       company: z.string().optional().describe("Company (team) name they already use"),
       idea: z.string().optional().describe("One idea under that company. Omit for every idea."),
       expand: z.enum(["snapshot", "meeting_doc"]).optional(),
+      include_archived: z.boolean().optional(),
     },
     READ_ONLY,
     async (input) => {
@@ -1245,6 +1309,11 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
       if (!picked.companySlug) {
         return err("Say which company, or call bootstrap_use_company first.");
       }
+      const includeArchived =
+        input.include_archived === true && ctx.whoami.role === "super_admin";
+      if (!includeArchived && isRememberedArchivedSlug(picked.companySlug)) {
+        return text({ ok: false, error: "not_found", message: "Board not found." });
+      }
       try {
         return text(
           withEmptyBet(
@@ -1252,6 +1321,7 @@ function registerJourneyTools(server: McpServer, ctx: HostedRequestContext) {
               companySlug: picked.companySlug,
               ideaSlug: picked.ideaSlug,
               expandMeetingDoc: input.expand === "meeting_doc",
+              includeArchived,
             }),
           ),
         );

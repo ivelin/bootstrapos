@@ -8,6 +8,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { isAtJwtBearer, verifyBoundAccessToken } from "./bound-token.js";
 import { isJwtAccessToken } from "./oauth.js";
 import { acceptSessionJwt } from "./tool-scopes.js";
+import { filterArchivedLabels } from "./company-archive.js";
 
 export type HostedRole = "member" | "super_admin" | "unset";
 
@@ -275,6 +276,29 @@ export class SupabaseIdentityStore implements IdentityStore {
     private readonly anonKey: string,
   ) {}
 
+  async labelsWithArchiveFlag(token: string, includeArchived: boolean): Promise<string[]> {
+    const base = this.url.replace(/\/+$/, "");
+    const rpc = includeArchived
+      ? "bootstrap_os_my_labels_including_archived"
+      : "bootstrap_mcp_my_labels";
+    const labelsRes = await fetch(`${base}/rest/v1/rpc/${rpc}`, {
+      method: "POST",
+      headers: {
+        apikey: this.anonKey,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!labelsRes.ok) {
+      await labelsRes.arrayBuffer().catch(() => undefined);
+      return [];
+    }
+    const raw = (await labelsRes.json()) as LabelsRpcBody;
+    return Array.isArray(raw.labels) ? raw.labels.map(String).sort() : [];
+  }
+
   async whoami(token: string | undefined): Promise<HostedWhoami> {
     if (!token || token.length < 16) {
       return {
@@ -462,5 +486,20 @@ export async function resolveHostedWhoami(authorizationHeader: string | null | u
       note: "Public OS tools stay open. Gated tools need a pirin.ai access token and this host's Supabase env.",
     };
   }
-  return store.whoami(token);
+  const who = await store.whoami(token);
+  if (!who.authenticated) return who;
+  return { ...who, labels: filterArchivedLabels(who.labels) };
+}
+
+export async function labelsIncludingArchived(
+  authorizationHeader: string | null | undefined,
+): Promise<string[] | null> {
+  const token = parseBearerToken(authorizationHeader);
+  const store = resolveIdentityStore();
+  if (!store || !token) return null;
+  if (store.kind === "memory") {
+    const who = await store.whoami(token);
+    return who.authenticated ? [...who.labels].sort() : [];
+  }
+  return (store as SupabaseIdentityStore).labelsWithArchiveFlag(token, true);
 }

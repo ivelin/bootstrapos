@@ -40,6 +40,8 @@ const TOOL_ARGS = {
   invite_member: { email: "invitee@example.test", company: "alpha" },
   accept_invite: { token: "inv_fictional_accept_token_xx" },
   create_company: { slug: "alpha-new", founderYes: true },
+  archive_company: { slug: "alpha" },
+  unarchive_company: { slug: "alpha" },
   create_starter_board: {},
   submit_feedback: {
     kind: "bug",

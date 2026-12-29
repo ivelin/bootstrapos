@@ -4,6 +4,7 @@
  * Research/traces stay local — do not lift ~/.bootstrap-os.
  */
 import { randomBytes } from "node:crypto";
+import { isRememberedArchivedSlug } from "./company-archive.js";
 import type { PirinInviteMailKick } from "./invite-mail.js";
 import {
   JOURNEY_PHASES,
@@ -1091,7 +1092,12 @@ export type JourneyStore = {
   actorOnAllowlist(actor: JourneyActor): boolean;
   getJourney(
     actor: JourneyActor,
-    query: { companySlug?: string; ideaSlug?: string; expandMeetingDoc?: boolean },
+    query: {
+      companySlug?: string;
+      ideaSlug?: string;
+      expandMeetingDoc?: boolean;
+      includeArchived?: boolean;
+    },
   ): Promise<unknown>;
   createIdea(
     actor: JourneyActor,
@@ -1363,7 +1369,12 @@ export class MemoryJourneyStore implements JourneyStore {
 
   async getJourney(
     actor: JourneyActor,
-    query: { companySlug?: string; ideaSlug?: string; expandMeetingDoc?: boolean },
+    query: {
+      companySlug?: string;
+      ideaSlug?: string;
+      expandMeetingDoc?: boolean;
+      includeArchived?: boolean;
+    },
     opts: { redact?: boolean } = {},
   ): Promise<unknown> {
     if (!actor.authenticated || !actor.principal) {
@@ -1371,6 +1382,9 @@ export class MemoryJourneyStore implements JourneyStore {
     }
     if (!query.companySlug) {
       return notFound("company required");
+    }
+    if (!query.includeArchived && isRememberedArchivedSlug(query.companySlug)) {
+      return notFound("company not visible");
     }
     const company = this.companyBySlug(query.companySlug);
     if (!company || !canReadCompany(this.acl, actor, company.id)) {

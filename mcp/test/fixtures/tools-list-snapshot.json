@@ -5,6 +5,10 @@
       "readOnlyHint": false
     },
     {
+      "name": "archive_company",
+      "readOnlyHint": false
+    },
+    {
       "name": "bootstrap_get_ai_instructions",
       "readOnlyHint": true
     },
@@ -118,6 +122,10 @@
     },
     {
       "name": "submit_feedback",
+      "readOnlyHint": false
+    },
+    {
+      "name": "unarchive_company",
       "readOnlyHint": false
     },
     {
