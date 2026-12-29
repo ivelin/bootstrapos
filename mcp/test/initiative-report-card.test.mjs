@@ -194,6 +194,9 @@ describe("OS 2.8.19 initiative report card", () => {
     });
     assert.equal(rows[0].kind, "customer_check");
     assert.equal(rows[0].id, "legacy-constraint");
+    assert.equal(rows[0].measure, "You name the win: a first payment or real use.");
+    assert.equal(rows[0].killLine, "");
+    assert.equal(rows[0].next, "");
     assert.equal(rows.some((r) => r.kind === "advisor"), true);
     assert.equal(rows.some((r) => r.kind === "capital"), true);
     const nda = rows.find((r) => r.kind === "engagement");

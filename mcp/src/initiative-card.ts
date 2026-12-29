@@ -167,6 +167,14 @@ const NAMED_ACCOUNT =
 /** Paper instruments as bottleneck premise. All-caps SAFE/FAST so English “safe/fast” do not trip. */
 const PAPER_BOTTLENECK_TOKEN = /(?:^|[^\w])(?:SAFE|SOPA|FAST)(?:[^\w]|$)/;
 const ACTIVE_PAY_OR_USE = /\bpay or use\b/i;
+/** Founder-visible stand-in measure. Stored boards may still say "pay or use". */
+export const STAND_IN_PAY_OR_USE_MEASURE = "You name the win: a first payment or real use.";
+const STAND_IN_PAY_OR_USE = /^you name the win: a first payment or real use\.?$/i;
+
+export function isPayOrUseMeasure(measure: string | undefined): boolean {
+  const text = String(measure ?? "").trim();
+  return ACTIVE_PAY_OR_USE.test(text) || STAND_IN_PAY_OR_USE.test(text);
+}
 
 export type SpokenCardOpts = {
   allowPaperBottleneck?: boolean;
@@ -180,7 +188,7 @@ export function looksLikePaperBottleneck(text: string): boolean {
 
 export function isActivePayOrUse(row: { status?: string; measure?: string } | null | undefined): boolean {
   if (!row) return false;
-  return row.status === "active" && ACTIVE_PAY_OR_USE.test(row.measure ?? "");
+  return row.status === "active" && isPayOrUseMeasure(row.measure);
 }
 
 export const FOUNDER_CARD_HEADERS = ["Work", "State", "When", "Who"] as const;
@@ -470,7 +478,7 @@ export function initiativesFromLegacy(
       id: "legacy-constraint",
       kind: "customer_check",
       premise: constraint.slice(0, TEXT_MAX),
-      measure: "pay or use",
+      measure: STAND_IN_PAY_OR_USE_MEASURE,
       killLine: "",
       status: "active",
       last: "",

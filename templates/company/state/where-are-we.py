@@ -205,6 +205,11 @@ def engagement_lines(raw: object) -> list[str]:
 
 
 DATE_RE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
+STAND_IN_PAY_OR_USE_MEASURE = "You name the win: a first payment or real use."
+_STAND_IN_PAY_OR_USE = re.compile(
+    r"^you name the win: a first payment or real use\.?$",
+    re.I,
+)
 
 
 def _as_initiatives(state: dict) -> list[dict]:
@@ -219,6 +224,7 @@ def _as_initiatives(state: dict) -> list[dict]:
                 "id": "legacy-constraint",
                 "kind": "customer_check",
                 "premise": constraint.strip(),
+                "measure": STAND_IN_PAY_OR_USE_MEASURE,
                 "killLine": "",
                 "status": "active",
                 "last": "",
@@ -373,13 +379,18 @@ def _card_lines(state: dict) -> list[str]:
         elif row.get("kind") != "customer_check" or str(row.get("status") or "") == "closed":
             footer.append(row)
     sells = _plain(bottleneck.get("premise")) if bottleneck else ""
+    stand_in_win = False
     if not sells or sells == "none yet":
         sells = "nothing is in play yet"
         goal = "to name what done looks like"
     else:
         measure = _plain(bottleneck.get("measure")) if bottleneck else ""
-        if str((bottleneck or {}).get("measure") or "").strip().lower() == "pay or use":
+        raw_measure = str((bottleneck or {}).get("measure") or "").strip()
+        if raw_measure.lower() == "pay or use":
             measure = "someone pays or uses it"
+        elif _STAND_IN_PAY_OR_USE.match(raw_measure):
+            stand_in_win = True
+            measure = STAND_IN_PAY_OR_USE_MEASURE
         goal = measure.rstrip(".") or "to name what done looks like"
     sells = sells.rstrip(".")
     nxt = _plain(bottleneck.get("next")) if bottleneck else ""
@@ -390,7 +401,10 @@ def _card_lines(state: dict) -> list[str]:
     kill = _plain(bottleneck.get("killLine")) if bottleneck else ""
     stop_line = "**Stop rule:** Write a dated stop rule." if bottleneck and kill in ("", "—") else ""
     seen: set[str] = set()
-    headline = _gloss_people(f"**{label}**: {sells}. The goal is {goal}.", seen)
+    if stand_in_win:
+        headline = _gloss_people(f"**{label}**: {sells}. {STAND_IN_PAY_OR_USE_MEASURE}", seen)
+    else:
+        headline = _gloss_people(f"**{label}**: {sells}. The goal is {goal}.", seen)
     lines = [
         headline,
         "",

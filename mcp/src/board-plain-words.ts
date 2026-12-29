@@ -330,7 +330,11 @@ export function isInternalNote(text: string): boolean {
 
 export function isKillCondition(text: string): boolean {
   const trimmed = text.trim();
-  return /^(?:stop|kill) if\b/i.test(trimmed) || /^pay or use$/i.test(trimmed);
+  return (
+    /^(?:stop|kill) if\b/i.test(trimmed) ||
+    /^pay or use$/i.test(trimmed) ||
+    /^you name the win: a first payment or real use\.?$/i.test(trimmed)
+  );
 }
 
 /** Primitives copied unchanged. Enums and ids. Prose keys are not in this set. */
