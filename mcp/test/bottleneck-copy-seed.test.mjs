@@ -272,7 +272,8 @@ describe("where-are-we.py bottleneck-only card", () => {
       { encoding: "utf8" },
     );
     assert.match(out, new RegExp(BOTTLENECK));
-    assert.match(out, /The goal is You name the win: a first payment or real use\./);
+    assert.match(out, /\*\*alpha\*\*: operators who already pay\. You name the win: a first payment or real use\./);
+    assert.doesNotMatch(out, /The goal is You name the win/);
     assert.match(out, /\*\*Stop rule:\*\* Write a dated stop rule\./);
     assert.match(out, /\*\*Next:\*\* No step is written down yet\./);
     const bet = out.split("\n").find((line) => line.includes("🎯"));
