@@ -54,6 +54,12 @@ export const TOOL_WHOAMI =
 export const TOOL_CREATE_COMPANY =
   "Open a bet board. A confirmed account can open up to 3. A super admin still uses the admin path. Needs founder yes in this chat. A short why is stored only on the admin path. Does not create an idea — call create_idea next. A duplicate name is refused. If this is refused, ask an admin or email bootstrap@pirin.ai."
 
+export const TOOL_ARCHIVE_COMPANY =
+  "Archive a bet board. Super admin only. The board stays stored and can be restored. Nothing is deleted."
+
+export const TOOL_UNARCHIVE_COMPANY =
+  "Restore an archived bet board. Super admin only. The board returns to the default lists."
+
 export const TOOL_LIST_COMPANIES =
   "Companies this login can open. Say the names in one sentence. Do not print email, role, or a table."
 

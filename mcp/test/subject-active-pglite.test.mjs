@@ -97,6 +97,10 @@ const GRANTED_CALLS = {
   bootstrap_os_check_breakers: "SELECT public.bootstrap_os_check_breakers('alpha') AS result",
   bootstrap_os_create_company:
     "SELECT public.bootstrap_os_create_company('freshco', 'Fresh', true, 'because') AS result",
+  bootstrap_os_archive_company: "SELECT public.bootstrap_os_archive_company('alpha') AS result",
+  bootstrap_os_unarchive_company: "SELECT public.bootstrap_os_unarchive_company('alpha') AS result",
+  bootstrap_os_my_labels_including_archived:
+    "SELECT public.bootstrap_os_my_labels_including_archived() AS result",
   bootstrap_os_create_idea:
     "SELECT public.bootstrap_os_create_idea('freshboard', 'default', 'Fresh', true, 'because') AS result",
   bootstrap_os_create_starter_board: "SELECT public.bootstrap_os_create_starter_board() AS result",

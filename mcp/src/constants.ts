@@ -61,6 +61,8 @@ export const HOSTED_GATED_IDENTITY_TOOL_NAMES = [
   "invite_member",
   "accept_invite",
   "create_company",
+  "archive_company",
+  "unarchive_company",
   "create_starter_board",
   "submit_feedback",
   "list_feedback",

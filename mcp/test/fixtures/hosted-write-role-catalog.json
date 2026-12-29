@@ -36,6 +36,10 @@
     "class": "session-touch"
   },
   {
+    "name": "bootstrap_os_archive_company",
+    "class": "platform-admin"
+  },
+  {
     "name": "bootstrap_os_change_acl",
     "class": "has_rank"
   },
@@ -104,6 +108,10 @@
     "class": "read"
   },
   {
+    "name": "bootstrap_os_my_labels_including_archived",
+    "class": "platform-admin"
+  },
+  {
     "name": "bootstrap_os_my_starter_slug",
     "class": "read"
   },
@@ -130,6 +138,10 @@
   {
     "name": "bootstrap_os_subscribe_board",
     "class": "has_rank"
+  },
+  {
+    "name": "bootstrap_os_unarchive_company",
+    "class": "platform-admin"
   },
   {
     "name": "bootstrap_os_unsubscribe_board",

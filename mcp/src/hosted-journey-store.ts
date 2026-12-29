@@ -4,6 +4,7 @@
  * Preview never attaches. Tests inject this store.
  */
 import { hostedProdIdentityAllowed } from "./identity.js";
+import { isRememberedArchivedSlug } from "./company-archive.js";
 import type { JourneyActor } from "./journey-auth.js";
 import {
   parseWebhookDeliveries,
@@ -171,14 +172,17 @@ export class HostedMembershipJourneyStore implements JourneyStore {
     return Boolean(actor.authenticated && actor.principal && this.labelsFor(actor).length > 0);
   }
 
-  private held(actor: JourneyActor, slug: string): boolean {
-    return this.labelsFor(actor).includes(normalizeSlug(slug));
+  private held(actor: JourneyActor, slug: string, includeArchived = false): boolean {
+    const normalized = normalizeSlug(slug);
+    if (!includeArchived && isRememberedArchivedSlug(normalized)) return false;
+    return this.labelsFor(actor).includes(normalized);
   }
 
   /** Invite-only: unauthenticated or a label the actor does not hold — never another company's rows. */
   private denyUnlessHeld(
     actor: JourneyActor,
     slug: string | undefined,
+    includeArchived = false,
   ): { ok: false; error: string } | null {
     if (!actor.authenticated || !actor.principal) {
       return { ok: false, error: "unauthenticated" };
@@ -186,7 +190,7 @@ export class HostedMembershipJourneyStore implements JourneyStore {
     if (!slug) {
       return { ok: false, error: "company required" };
     }
-    if (!this.held(actor, slug)) {
+    if (!this.held(actor, slug, includeArchived)) {
       return { ok: false, error: "company not visible" };
     }
     return null;
@@ -194,9 +198,17 @@ export class HostedMembershipJourneyStore implements JourneyStore {
 
   async getJourney(
     actor: JourneyActor,
-    query: { companySlug?: string; ideaSlug?: string; expandMeetingDoc?: boolean },
+    query: {
+      companySlug?: string;
+      ideaSlug?: string;
+      expandMeetingDoc?: boolean;
+      includeArchived?: boolean;
+    },
   ): Promise<unknown> {
-    const denied = this.denyUnlessHeld(actor, query.companySlug);
+    if (!query.includeArchived && query.companySlug && isRememberedArchivedSlug(query.companySlug)) {
+      return { ok: false, error: "company not visible" };
+    }
+    const denied = this.denyUnlessHeld(actor, query.companySlug, query.includeArchived === true);
     if (denied) return denied;
     const slug = normalizeSlug(query.companySlug!);
     const missing = this.requireExisting(slug, actor);
@@ -473,12 +485,18 @@ export class SupabaseJourneyStore implements JourneyStore {
 
   async getJourney(
     _actor: JourneyActor,
-    query: { companySlug?: string; ideaSlug?: string; expandMeetingDoc?: boolean },
+    query: {
+      companySlug?: string;
+      ideaSlug?: string;
+      expandMeetingDoc?: boolean;
+      includeArchived?: boolean;
+    },
   ): Promise<unknown> {
     if (!query.companySlug) return { ok: false, error: "company required" };
     const hit = await this.rpc("bootstrap_os_get_journey", {
       p_company: query.companySlug,
       p_idea: query.ideaSlug ?? null,
+      p_include_archived: query.includeArchived === true,
     });
     if ("error" in hit) return rpcMiss(hit);
     return compactJourneyPayload(attachCardFromScoreboard(hit.raw), {
