@@ -205,6 +205,16 @@ def engagement_lines(raw: object) -> list[str]:
 
 
 DATE_RE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
+STAND_IN_PAY_OR_USE_MEASURE = "You name the win: a first payment or real use."
+_STAND_IN_PAY_OR_USE = re.compile(
+    r"^you name the win: a first payment or real use\.?$",
+    re.I,
+)
+
+
+def _is_pay_or_use_measure(value: object) -> bool:
+    text = str(value or "").strip()
+    return text.lower() == "pay or use" or bool(_STAND_IN_PAY_OR_USE.match(text))
 
 
 def _as_initiatives(state: dict) -> list[dict]:
@@ -219,6 +229,7 @@ def _as_initiatives(state: dict) -> list[dict]:
                 "id": "legacy-constraint",
                 "kind": "customer_check",
                 "premise": constraint.strip(),
+                "measure": STAND_IN_PAY_OR_USE_MEASURE,
                 "killLine": "",
                 "status": "active",
                 "last": "",
@@ -378,8 +389,11 @@ def _card_lines(state: dict) -> list[str]:
         goal = "to name what done looks like"
     else:
         measure = _plain(bottleneck.get("measure")) if bottleneck else ""
-        if str((bottleneck or {}).get("measure") or "").strip().lower() == "pay or use":
+        raw_measure = str((bottleneck or {}).get("measure") or "").strip()
+        if raw_measure.lower() == "pay or use":
             measure = "someone pays or uses it"
+        elif _is_pay_or_use_measure(raw_measure):
+            measure = STAND_IN_PAY_OR_USE_MEASURE
         goal = measure.rstrip(".") or "to name what done looks like"
     sells = sells.rstrip(".")
     nxt = _plain(bottleneck.get("next")) if bottleneck else ""

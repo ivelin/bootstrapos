@@ -11,12 +11,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   DATED_STOP_RULE_PROMPT,
+  STAND_IN_PAY_OR_USE_MEASURE,
   cardFromScoreboard,
   formatInitiativeCard,
   formatSpokenCard,
   initiativesFromLegacy,
+  isActivePayOrUse,
   normalizeInitiatives,
 } from "../dist/initiative-card.js";
+import { isKillCondition } from "../dist/board-plain-words.js";
 import { REPO_ROOT } from "./helpers.mjs";
 
 const BOTTLENECK = "operators who already pay";
@@ -55,12 +58,14 @@ describe("bottleneck-only card seed", () => {
   it("leaves the kill line and the next step blank and shows both prompts", () => {
     const rows = initiativesFromLegacy({ constraint_this_week: BOTTLENECK });
     assert.equal(rows[0].premise, BOTTLENECK);
+    assert.equal(rows[0].measure, STAND_IN_PAY_OR_USE_MEASURE);
     assert.equal(rows[0].killLine, "");
     assert.notEqual(rows[0].killLine, BOTTLENECK);
     assert.equal(rows[0].next, "");
     assert.notEqual(rows[0].next, BOTTLENECK);
     const card = legacyCard();
     assert.equal(card.bottleneck.premise, BOTTLENECK);
+    assert.equal(card.bottleneck.measure, STAND_IN_PAY_OR_USE_MEASURE);
     assert.equal(card.bottleneck.killLine, "");
     assert.notEqual(card.bottleneck.next, BOTTLENECK);
     const spoken = formatInitiativeCard(card).join("\n");
@@ -192,6 +197,60 @@ describe("bottleneck-only card seed", () => {
     ]);
     assert.equal(hit.ok, false);
   });
+
+  it("shows the stand-in win sentence with a blank kill line and next step", () => {
+    const rows = initiativesFromLegacy({ constraint_this_week: BOTTLENECK });
+    assert.equal(rows[0].measure, "You name the win: a first payment or real use.");
+    assert.equal(rows[0].killLine, "");
+    assert.equal(rows[0].next, "");
+    const card = legacyCard();
+    assert.equal(card.bottleneck.measure, "You name the win: a first payment or real use.");
+    assert.equal(card.bottleneck.killLine, "");
+    assert.equal(card.bottleneck.next, "");
+    assert.equal(isActivePayOrUse(card.bottleneck), true);
+  });
+
+  it("still counts a stored pay or use row as active pay-or-use", () => {
+    const stored = {
+      status: "active",
+      measure: "pay or use",
+    };
+    assert.equal(isActivePayOrUse(stored), true);
+    assert.equal(isKillCondition("pay or use"), true);
+    const card = cardFromScoreboard({
+      slug: "alpha",
+      label: "alpha",
+      journeyPhase: 1,
+      gate: "hold",
+      scoreboard: {
+        initiatives: [
+          {
+            id: "bet",
+            kind: "customer_check",
+            premise: BOTTLENECK,
+            measure: "pay or use",
+            killLine: "stop if nobody pays by 2026-06-01",
+            status: "active",
+            last: "",
+            next: "call two plants",
+            outcome: "none",
+            impact: "none",
+            evidence: "stated",
+          },
+        ],
+      },
+    });
+    assert.equal(card.bottleneck.measure, "pay or use");
+    assert.equal(isActivePayOrUse(card.bottleneck), true);
+    assert.equal(
+      isActivePayOrUse({
+        status: "active",
+        measure: "You name the win: a first payment or real use.",
+      }),
+      true,
+    );
+    assert.equal(isKillCondition("You name the win: a first payment or real use."), true);
+  });
 });
 
 describe("where-are-we.py bottleneck-only card", () => {
@@ -213,6 +272,7 @@ describe("where-are-we.py bottleneck-only card", () => {
       { encoding: "utf8" },
     );
     assert.match(out, new RegExp(BOTTLENECK));
+    assert.match(out, /The goal is You name the win: a first payment or real use\./);
     assert.match(out, /\*\*Stop rule:\*\* Write a dated stop rule\./);
     assert.match(out, /\*\*Next:\*\* No step is written down yet\./);
     const bet = out.split("\n").find((line) => line.includes("🎯"));
@@ -255,5 +315,6 @@ describe("where-are-we.py bottleneck-only card", () => {
     );
     assert.match(out, /\*\*Stop rule:\*\* Write a dated stop rule\./);
     assert.match(out, /\*\*Next:\*\* call two plants\./);
+    assert.match(out, /The goal is someone pays or uses it\./);
   });
 });
